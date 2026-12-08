@@ -148,6 +148,7 @@ fn start_logging() -> Option<flexi_logger::LoggerHandle> {
     Logger::try_with_env_or_str("info")
         .ok()?
         .log_to_file(FileSpec::default().directory(settings::data_dir().join("logs")).suppress_timestamp())
+        .format(flexi_logger::detailed_format)
         .rotate(Criterion::Size(LOG_LIMIT), Naming::Numbers, Cleanup::KeepLogFiles(LOG_FILES))
         .append()
         .start()

@@ -15,7 +15,7 @@ use running::{Running, with_running};
 use crate::i18n::Language;
 use crate::index::{Counts, Facets, Focus, Hit, Index, Results, Status, Token};
 use crate::input::{Changed, TextInput};
-use crate::platform::{self, Anchor, CardLayout, DialogKey, Host, Picks, SearchEvent};
+use crate::platform::{self, Anchor, CardLayout, DialogKey, Host, Layout, Picks, SearchEvent};
 use crate::search::Query;
 use crate::settings::{ActionSpec, History, Opening, Repeat, Settings};
 use crate::theme::{Chrome, Theme};
@@ -37,6 +37,7 @@ const RESULT_LIMIT: usize = 50;
 const RECENT_LIMIT: usize = view::MAX_ROWS;
 const TOGGLE_GRACE: Duration = Duration::from_millis(500);
 const APPS_INTERVAL: Duration = Duration::from_secs(60);
+const WARM_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 actions!(launcher, [Forget, QuickSwitch, ShowFavorites, ShowRecent]);
 
@@ -86,6 +87,7 @@ pub(crate) struct Launcher {
     apps_listed: Option<Instant>,
     searched: String,
     _subscriptions: Vec<Subscription>,
+    _warming: Task<()>,
 }
 
 struct Session {
@@ -171,6 +173,7 @@ impl Launcher {
             apps_listed: None,
             searched: String::new(),
             _subscriptions: subscriptions,
+            _warming: Task::ready(()),
         };
         let recent = cx.global::<History>().visits().into_iter().map(|visit| (visit.path, visit.dir)).collect();
         launcher.results.start_icons(view::icon_side(Mode::Launcher), recent, cx);
@@ -180,6 +183,7 @@ impl Launcher {
         cx.background_executor().spawn_with_priority(Priority::Low, async { platform::recent_items() }).detach();
         launcher.apply_placeholder(cx);
         launcher.restyle(window, cx);
+        launcher._warming = Self::keep_warm(cx);
         launcher
     }
 
@@ -372,10 +376,7 @@ impl Launcher {
         let Some(mode) = self.mode() else { return };
         self.results.forget_pointer();
         self.joined = self.joins_menu(cx);
-        let row = view::row_height(mode, self.results.listing());
-        let footer = self.shows_footer(mode, cx);
-        let chrome = view::bar_chrome(mode, self.joined, cx.global::<Theme>());
-        let layout = view::layout(mode, self.rows(mode), row, footer, chrome, ui::zoom(cx));
+        let layout = self.layout(mode, cx);
         self.placed = mode;
         platform::note_placing();
         cx.spawn(async move |this, cx| {
@@ -389,6 +390,30 @@ impl Launcher {
             }
         })
         .detach();
+    }
+
+    fn layout(&self, mode: Mode, cx: &App) -> Layout {
+        let row = view::row_height(mode, self.results.listing());
+        let footer = self.shows_footer(mode, cx);
+        let chrome = view::bar_chrome(mode, self.joined, cx.global::<Theme>());
+        view::layout(mode, self.rows(mode), row, footer, chrome, ui::zoom(cx))
+    }
+
+    fn keep_warm(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let hidden = this.update(cx, |this, cx| {
+                    let mode = Mode::Launcher;
+                    this.session.is_none().then(|| (mode.anchor(cx.global::<Settings>()), this.layout(mode, cx)))
+                });
+                match hidden {
+                    Ok(Some((anchor, layout))) => platform::warm_up(anchor, layout),
+                    Ok(None) => {}
+                    Err(_) => return,
+                }
+                cx.background_executor().timer(WARM_INTERVAL).await;
+            }
+        })
     }
 
     fn activation_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
