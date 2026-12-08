@@ -2,6 +2,10 @@
 
 What changed in each release of Vestigo. The newest version is on top.
 
+## [0.3.0] — 2026-12-08
+
+- The search window opens at once even after Vestigo sat unused for a long time: its first frame no longer waits for Windows to bring paged-out memory back.
+
 ## [0.2.0] — 2026-11-24
 
 - The search window and the bar in Explorer and file dialogs open faster both when idle and on a busy computer: Vestigo locks its working set against Windows trimming (up to a safe share of RAM), opts the whole process out of background throttling and raises its CPU and GPU priority ahead of background work, skips redundant repaints and duplicate shell/shortcut lookups on open, and catches new file dialogs sooner.
