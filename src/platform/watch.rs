@@ -557,7 +557,7 @@ fn classify(hwnd: HWND, class: &str, config: &Watching) -> Option<(HostKind, Opt
     }
 }
 
-fn fullscreen(hwnd: HWND) -> bool {
+pub(super) fn fullscreen(hwnd: HWND) -> bool {
     if hwnd.is_invalid() || class_name_in(hwnd, &SHELL_CLASSES) {
         return false;
     }

@@ -61,6 +61,7 @@ pub(crate) use transition::{
 const BASE_DPI: f32 = 96.0;
 const CENTER_TOP: f32 = 0.2;
 const FRAMELESS: usize = 1;
+const COLD_WARM_UP: Duration = Duration::from_millis(20);
 const ARC_STEP: f32 = 2.0;
 const ARC_REACH: f32 = 1.0;
 const FADE_TIME: Duration = Duration::from_millis(200);
@@ -522,6 +523,28 @@ pub(crate) fn show(activate: bool, entrance: Entrance) -> bool {
         card::follow();
     }
     front
+}
+
+pub(crate) fn warm_up(anchor: Anchor, layout: Layout) {
+    let Some(hwnd) = ours() else { return };
+    if unsafe { IsWindowVisible(hwnd) }.as_bool() || super::watch::fullscreen(unsafe { GetForegroundWindow() }) {
+        return;
+    }
+    let started = Instant::now();
+    cloak(hwnd, true);
+    place(anchor, layout);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    paint_now(hwnd);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+    cloak(hwnd, false);
+    let took = started.elapsed();
+    if took >= COLD_WARM_UP {
+        log::info!("Search window warmed up in {took:?}");
+    }
 }
 
 fn start_fade(hwnd: HWND) {

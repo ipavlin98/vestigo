@@ -45,7 +45,7 @@ pub(crate) use window::{
     attach_app_window, attach_card, attach_menu, attach_transition, begin_transition, close_menu, end_transition, hide,
     hide_app_window, hide_menus, hold_app_window, note_change, note_placing, paint_transition, panel_silhouette, place,
     place_card, place_menu, pointer_move, pointer_on_panel, release_app_window, room, show, show_app_window,
-    style_app_window, veil_app_window, veil_panel,
+    style_app_window, veil_app_window, veil_panel, warm_up,
 };
 pub(crate) use worker::{enter_background, spawn_extractor};
 
