@@ -18,6 +18,7 @@ impl Language {
         let (second, minute, hour) = match self {
             Self::English => ("s", "min", "h"),
             Self::Russian => ("с", "мин", "ч"),
+            Self::SimplifiedChinese => ("秒", "分钟", "小时"),
         };
         match (seconds < SECONDS_PER_MINUTE, minutes.div_euclid(MINUTES_PER_HOUR)) {
             (true, _) => format!("{seconds}{SPACE}{second}"),
@@ -27,13 +28,14 @@ impl Language {
     }
 
     fn files(self, count: usize) -> String {
-        self.count(count, ["file", "files"], ["файл", "файла", "файлов"])
+        self.count(count, ["file", "files"], ["файл", "файла", "файлов"], "个文件")
     }
 
     pub(crate) fn content_progress(self, percent: usize) -> String {
         match self {
             Self::English => format!("reading file contents: {percent}{SPACE}%"),
             Self::Russian => format!("индексация содержимого: {percent}{SPACE}%"),
+            Self::SimplifiedChinese => format!("正在为文件内容建立索引：{percent}%"),
         }
     }
 
@@ -50,6 +52,9 @@ impl Language {
                 "Будет прочитано ≈ {files} (≈ {text} текста). Кэш займёт ≈ {cache}, первая индексация в фоне — \
                  от {fastest} до {slowest}, процессор и диск будут заняты"
             ),
+            Self::SimplifiedChinese => format!(
+                "将读取约 {files}（约 {text} 文本），预计占用 {cache} 缓存。首次建立索引会在后台运行 {fastest} 至 {slowest}，期间会使用 CPU 和磁盘"
+            ),
         }
     }
 
@@ -61,6 +66,10 @@ impl Language {
             (Self::English, None) => format!("Indexing: {done} of {total}"),
             (Self::Russian, Some(left)) => format!("Индексация: {done} из {total}, осталось ≈ {left}"),
             (Self::Russian, None) => format!("Индексация: {done} из {total}"),
+            (Self::SimplifiedChinese, Some(left)) => {
+                format!("正在建立索引：已处理 {done}，共 {total}，预计还需 {left}")
+            }
+            (Self::SimplifiedChinese, None) => format!("正在建立索引：已处理 {done}，共 {total}"),
         }
     }
 
@@ -69,12 +78,14 @@ impl Language {
         let mut parts = match self {
             Self::English => vec![files, format!("{cache} on disk")],
             Self::Russian => vec![files, format!("{cache} на диске")],
+            Self::SimplifiedChinese => vec![files, format!("占用 {cache} 磁盘空间")],
         };
         if built > 0 {
             let built = self.duration(built);
             parts.push(match self {
                 Self::English => format!("built in {built}"),
                 Self::Russian => format!("построено за {built}"),
+                Self::SimplifiedChinese => format!("用时 {built}"),
             });
         }
         parts.join(" · ")
@@ -90,6 +101,7 @@ impl Language {
         match self {
             Self::English => format!("Not read: {reasons}"),
             Self::Russian => format!("Не прочитано: {reasons}"),
+            Self::SimplifiedChinese => format!("未读取：{reasons}"),
         }
     }
 
@@ -98,12 +110,14 @@ impl Language {
         match self {
             Self::English => format!("{cache}. After deleting it the index is built again"),
             Self::Russian => format!("{cache}. После удаления индекс будет построен заново"),
+            Self::SimplifiedChinese => format!("{cache}。删除后会重建索引"),
         }
     }
 
     pub(crate) fn content_cache_idle(self, cache: u64) -> String {
         let cache = self.size(cache);
         match self {
+            Self::SimplifiedChinese => format!("全文搜索已关闭。缓存占用 {cache}，目前不再更新。可以删除不需要的缓存"),
             Self::English => {
                 format!(
                     "Content search is off, the cache takes {cache} and is no longer updated. Delete it if it's not needed"

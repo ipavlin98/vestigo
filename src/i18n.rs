@@ -1,6 +1,7 @@
 mod content;
 mod en;
 mod ru;
+mod zh_cn;
 
 use serde::{Deserialize, Serialize};
 
@@ -11,16 +12,19 @@ pub(crate) enum LanguageChoice {
     System,
     English,
     Russian,
+    #[serde(rename = "zh-cn")]
+    SimplifiedChinese,
 }
 
 impl LanguageChoice {
-    pub(crate) const ALL: [Self; 3] = [Self::System, Self::English, Self::Russian];
+    pub(crate) const ALL: [Self; 4] = [Self::System, Self::English, Self::Russian, Self::SimplifiedChinese];
 
     pub(crate) fn resolve(self, system: Language) -> Language {
         match self {
             Self::System => system,
             Self::English => Language::English,
             Self::Russian => Language::Russian,
+            Self::SimplifiedChinese => Language::SimplifiedChinese,
         }
     }
 
@@ -29,6 +33,7 @@ impl LanguageChoice {
             Self::System => strings.follow_system,
             Self::English => "English",
             Self::Russian => "Русский",
+            Self::SimplifiedChinese => "简体中文",
         }
     }
 }
@@ -37,6 +42,7 @@ impl LanguageChoice {
 pub(crate) enum Language {
     English,
     Russian,
+    SimplifiedChinese,
 }
 
 impl gpui::Global for Language {}
@@ -46,6 +52,7 @@ impl Language {
         match self {
             Self::English => &en::EN,
             Self::Russian => &ru::RU,
+            Self::SimplifiedChinese => &zh_cn::ZH_CN,
         }
     }
 
@@ -54,17 +61,18 @@ impl Language {
     }
 
     pub(crate) fn items(self, count: usize) -> String {
-        self.count(count, ["item", "items"], ["объект", "объекта", "объектов"])
+        self.count(count, ["item", "items"], ["объект", "объекта", "объектов"], "项")
     }
 
     pub(crate) fn matches(self, count: usize) -> String {
-        self.count(count, ["match", "matches"], ["совпадение", "совпадения", "совпадений"])
+        self.count(count, ["match", "matches"], ["совпадение", "совпадения", "совпадений"], "条匹配结果")
     }
 
     pub(crate) fn drive_skipped(self, letter: char) -> String {
         match self {
             Self::English => format!("Drive {letter}: is turned off in the index"),
             Self::Russian => format!("Диск {letter}: выключен в индексе"),
+            Self::SimplifiedChinese => format!("磁盘 {letter}: 未启用索引"),
         }
     }
 
@@ -73,6 +81,7 @@ impl Language {
         match self {
             Self::English => format!("{items} · updated {date}"),
             Self::Russian => format!("{items} · обновлено {date}"),
+            Self::SimplifiedChinese => format!("{items} · 更新于 {date}"),
         }
     }
 
@@ -80,6 +89,7 @@ impl Language {
         match self {
             Self::English => format!("The path is inside the excluded folder {folder}"),
             Self::Russian => format!("Путь внутри исключённой папки {folder}"),
+            Self::SimplifiedChinese => format!("此路径位于排除的文件夹 {folder} 中"),
         }
     }
 
@@ -87,6 +97,7 @@ impl Language {
         match self {
             Self::English => format!("{} selected", group_digits(count)),
             Self::Russian => format!("Выбрано: {}", group_digits(count)),
+            Self::SimplifiedChinese => format!("已选中 {} 项", group_digits(count)),
         }
     }
 
@@ -94,6 +105,7 @@ impl Language {
         match self {
             Self::English => format!("Mark {letter}: {folder}"),
             Self::Russian => format!("Метка {letter}: {folder}"),
+            Self::SimplifiedChinese => format!("标记 {letter}：{folder}"),
         }
     }
 
@@ -101,6 +113,7 @@ impl Language {
         match self {
             Self::English => format!("No mark {letter} yet: Alt+M, {letter} sets it"),
             Self::Russian => format!("Метки {letter} нет: Alt+M, {letter} ставит её"),
+            Self::SimplifiedChinese => format!("尚未设置标记 {letter}。按 Alt+M 后再按 {letter} 设置"),
         }
     }
 
@@ -109,6 +122,7 @@ impl Language {
         match self {
             Self::English => format!("{position} of {total}"),
             Self::Russian => format!("{position} из {total}"),
+            Self::SimplifiedChinese => format!("第 {position} 项，共 {total} 项"),
         }
     }
 
@@ -116,6 +130,7 @@ impl Language {
         let (units, point) = match self {
             Self::English => (["B", "KB", "MB", "GB", "TB"], "."),
             Self::Russian => (["Б", "КБ", "МБ", "ГБ", "ТБ"], ","),
+            Self::SimplifiedChinese => (["B", "KB", "MB", "GB", "TB"], "."),
         };
         let mut value = bytes as f64;
         let mut unit = 0;
@@ -135,6 +150,7 @@ impl Language {
         match self {
             Self::English => format!("Search {engine} for “{query}”"),
             Self::Russian => format!("Найти «{query}» в {engine}"),
+            Self::SimplifiedChinese => format!("在 {engine} 中搜索“{query}”"),
         }
     }
 
@@ -142,6 +158,7 @@ impl Language {
         match self {
             Self::English => format!("Applied at once and kept for “{theme}”"),
             Self::Russian => format!("Применяются сразу и хранятся для темы «{theme}»"),
+            Self::SimplifiedChinese => format!("立即应用并保存在“{theme}”中"),
         }
     }
 
@@ -149,6 +166,7 @@ impl Language {
         match self {
             Self::English => format!("Saves this look as a theme of its own, and “{theme}” goes back to how it was"),
             Self::Russian => format!("Сохраняет этот вид отдельной темой, а «{theme}» возвращается к исходному"),
+            Self::SimplifiedChinese => format!("将当前外观另存为独立主题，并恢复“{theme}”原先的外观"),
         }
     }
 
@@ -156,6 +174,7 @@ impl Language {
         match self {
             Self::English => format!("Saved as “{theme}” in the themes folder"),
             Self::Russian => format!("Сохранено как «{theme}» в папке тем"),
+            Self::SimplifiedChinese => format!("已将“{theme}”保存到主题文件夹"),
         }
     }
 
@@ -163,7 +182,8 @@ impl Language {
         match (self, count) {
             (Self::English, 0) => "No shadow".to_owned(),
             (Self::Russian, 0) => "Без тени".to_owned(),
-            _ => self.count(count, ["layer", "layers"], ["слой", "слоя", "слоёв"]),
+            (Self::SimplifiedChinese, 0) => "无阴影".to_owned(),
+            _ => self.count(count, ["layer", "layers"], ["слой", "слоя", "слоёв"], "层"),
         }
     }
 
@@ -171,6 +191,7 @@ impl Language {
         match self {
             Self::English => format!("Layer {number}"),
             Self::Russian => format!("Слой {number}"),
+            Self::SimplifiedChinese => format!("第 {number} 层"),
         }
     }
 
@@ -178,6 +199,7 @@ impl Language {
         match self {
             Self::English => format!("{count} changed"),
             Self::Russian => format!("изменено: {count}"),
+            Self::SimplifiedChinese => format!("已调整 {count} 项"),
         }
     }
 
@@ -185,6 +207,7 @@ impl Language {
         match self {
             Self::English => format!("Search from scripts: http://127.0.0.1:{port}/api/v1/search?q=report"),
             Self::Russian => format!("Поиск из скриптов: http://127.0.0.1:{port}/api/v1/search?q=отчёт"),
+            Self::SimplifiedChinese => format!("通过脚本搜索：http://127.0.0.1:{port}/api/v1/search?q=report"),
         }
     }
 
@@ -192,6 +215,7 @@ impl Language {
         match self {
             Self::English => format!("Version {version} is available"),
             Self::Russian => format!("Доступна версия {version}"),
+            Self::SimplifiedChinese => format!("版本 {version} 可用"),
         }
     }
 
@@ -199,6 +223,7 @@ impl Language {
         match self {
             Self::English => format!("Vestigo {version} is available"),
             Self::Russian => format!("Доступен Vestigo {version}"),
+            Self::SimplifiedChinese => format!("Vestigo {version} 可用"),
         }
     }
 
@@ -206,6 +231,7 @@ impl Language {
         match self {
             Self::English => format!("Couldn't check for updates: {reason}"),
             Self::Russian => format!("Не удалось проверить обновления: {reason}"),
+            Self::SimplifiedChinese => format!("无法检查更新：{reason}"),
         }
     }
 
@@ -213,6 +239,7 @@ impl Language {
         match self {
             Self::English => format!("Couldn't update: {reason}"),
             Self::Russian => format!("Не удалось обновить: {reason}"),
+            Self::SimplifiedChinese => format!("无法更新：{reason}"),
         }
     }
 
@@ -221,6 +248,7 @@ impl Language {
         match self {
             Self::English => format!("{value}{SPACE}ms per search"),
             Self::Russian => format!("{value}{SPACE}мс на поиск"),
+            Self::SimplifiedChinese => format!("每次搜索耗时 {value}{SPACE}毫秒"),
         }
     }
 
@@ -229,6 +257,7 @@ impl Language {
         match self {
             Self::English => text,
             Self::Russian => text.replacen('.', ",", 1),
+            Self::SimplifiedChinese => text,
         }
     }
 
@@ -237,13 +266,21 @@ impl Language {
         match self {
             Self::English => format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}"),
             Self::Russian => format!("{day:02}.{month:02}.{year} {hour:02}:{minute:02}"),
+            Self::SimplifiedChinese => format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}"),
         }
     }
 
-    fn count(self, count: usize, [one, many]: [&str; 2], [one_ru, few_ru, many_ru]: [&str; 3]) -> String {
+    fn count(
+        self,
+        count: usize,
+        [one, many]: [&str; 2],
+        [one_ru, few_ru, many_ru]: [&str; 3],
+        chinese: &str,
+    ) -> String {
         let word = match self {
             Self::English if count == 1 => one,
             Self::English => many,
+            Self::SimplifiedChinese => chinese,
             Self::Russian => match (count % 10, count % 100) {
                 (1, rest) if rest != 11 => one_ru,
                 (2..=4, rest) if !(12..=14).contains(&rest) => few_ru,
@@ -739,6 +776,13 @@ fn group_digits(value: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simplified_chinese_uses_the_same_count_word_for_every_number() {
+        let zh = Language::SimplifiedChinese;
+        assert_eq!(zh.matches(1), "1\u{A0}条匹配结果");
+        assert_eq!(zh.at_least(1250), "1\u{A0}250+\u{A0}条匹配结果");
+    }
 
     #[test]
     fn russian_counts_use_plural_forms() {
