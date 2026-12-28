@@ -3,9 +3,14 @@ use super::{REGION, Shape, bring_to_front, cursor, on_screen, ours, outer, physi
 use crate::theme::{Chrome, zoom_at};
 use parking_lot::Mutex;
 use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromRect};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisible, SetForegroundWindow};
+
+const AIM_TRAIL: Duration = Duration::from_millis(100);
+const AIM_ARRIVAL: Duration = Duration::from_millis(600);
+const AIM_MARGIN: f32 = 16.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MenuSpot {
@@ -52,7 +57,7 @@ thread_local! {
     static ANCHOR: Cell<Option<POINT>> = const { Cell::new(None) };
     static STRIP: Cell<Option<RECT>> = const { Cell::new(None) };
     static PREVIOUS: Cell<Option<HWND>> = const { Cell::new(None) };
-    static POINTER: Cell<Option<POINT>> = const { Cell::new(None) };
+    static TRAIL: RefCell<Trail> = const { RefCell::new(Trail(Vec::new())) };
 }
 
 static WINDOWS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
@@ -119,7 +124,7 @@ pub(crate) fn hide_menus(panels: &[usize]) {
 pub(crate) fn close_menu(restore: bool) {
     ANCHOR.set(None);
     STRIP.set(None);
-    POINTER.set(None);
+    TRAIL.with_borrow_mut(|trail| trail.0.clear());
     let previous = PREVIOUS.take().filter(|previous| !previous.is_invalid());
     if let Some(previous) = previous.filter(|&previous| restore && unsafe { IsWindowVisible(previous) }.as_bool()) {
         let _ = unsafe { SetForegroundWindow(previous) };
@@ -132,21 +137,36 @@ pub(crate) fn close_menu(restore: bool) {
 }
 
 pub(crate) fn pointer_move(submenu: Option<usize>) -> PointerMove {
-    let now = cursor();
-    let before = POINTER.replace(Some(now));
-    let shown = |panel: usize| {
+    let target = submenu.and_then(|panel| {
         PANELS.with_borrow(|panels| {
-            panels.get(panel)?.as_ref().filter(|panel| panel.floating.visible()).map(|panel| panel.rect)
+            let panel = panels.get(panel)?.as_ref().filter(|panel| panel.floating.visible())?;
+            let margin = physical(AIM_MARGIN, panel.ratio);
+            Some(RECT { top: panel.rect.top - margin, bottom: panel.rect.bottom + margin, ..panel.rect })
         })
-    };
-    classify(before, now, submenu.and_then(shown))
+    });
+    TRAIL.with_borrow_mut(|trail| trail.step(Instant::now(), cursor(), target))
 }
 
-fn classify(before: Option<POINT>, now: POINT, submenu: Option<RECT>) -> PointerMove {
-    let Some(before) = before.filter(|&before| before != now) else { return PointerMove::Still };
-    match submenu {
-        Some(rect) if heading_into(before, now, rect) => PointerMove::Aiming,
-        Some(_) | None => PointerMove::Free,
+struct Trail(Vec<(Instant, POINT)>);
+
+impl Trail {
+    fn step(&mut self, at: Instant, now: POINT, submenu: Option<RECT>) -> PointerMove {
+        let last = self.0.last().map(|&(_, last)| last);
+        if last == Some(now) {
+            return PointerMove::Still;
+        }
+        let old = self.0.iter().take_while(|(seen, _)| at.saturating_duration_since(*seen) >= AIM_TRAIL).count();
+        self.0.drain(..old.saturating_sub(1));
+        let from = self.0.first().map(|&(_, from)| from);
+        self.0.push((at, now));
+        let moving = self.0.get(1).map_or(Duration::ZERO, |(since, _)| at.saturating_duration_since(*since));
+        match (from, submenu) {
+            (None, _) => PointerMove::Still,
+            (Some(from), Some(rect)) if heading_into(from, now, rect) && arrives_soon(from, now, rect, moving) => {
+                PointerMove::Aiming
+            }
+            (Some(_), _) => PointerMove::Free,
+        }
     }
 }
 
@@ -172,8 +192,18 @@ pub(super) fn shown() -> bool {
     PANELS.with_borrow(|panels| panels.iter().flatten().any(|panel| panel.floating.visible()))
 }
 
+fn near_edge(from: POINT, rect: RECT) -> i32 {
+    if rect.left >= from.x { rect.left } else { rect.right }
+}
+
+fn arrives_soon(from: POINT, to: POINT, rect: RECT, moving: Duration) -> bool {
+    let left = (near_edge(from, rect) - to.x).abs() as f32;
+    let passed = (to.x - from.x).abs() as f32;
+    left * moving.as_secs_f32() <= passed * AIM_ARRIVAL.as_secs_f32()
+}
+
 fn heading_into(from: POINT, to: POINT, rect: RECT) -> bool {
-    let edge = if rect.left >= from.x { rect.left } else { rect.right };
+    let edge = near_edge(from, rect);
     let corners = [from, POINT { x: edge, y: rect.top }, POINT { x: edge, y: rect.bottom }];
     let side = |a: POINT, b: POINT| {
         i64::from(b.x - a.x) * i64::from(to.y - a.y) - i64::from(b.y - a.y) * i64::from(to.x - a.x)
@@ -310,14 +340,52 @@ mod tests {
         assert!(!heading_into(POINT { x: 300, y: 300 }, POINT { x: 290, y: 300 }, SUBMENU));
     }
 
+    fn walk(steps: &[(u64, i32, i32)], submenu: Option<RECT>) -> PointerMove {
+        let start = Instant::now();
+        let mut trail = Trail(Vec::new());
+        let moves =
+            steps.iter().map(|&(at, x, y)| trail.step(start + Duration::from_millis(at), POINT { x, y }, submenu));
+        moves.last().unwrap()
+    }
+
     #[test]
     fn a_message_without_a_new_position_is_not_a_pointer_move() {
-        let at = POINT { x: 300, y: 300 };
-        assert_eq!(classify(Some(at), at, Some(SUBMENU)), PointerMove::Still, "Windows repeats it when a window hides");
-        assert_eq!(classify(None, at, None), PointerMove::Still, "the first sighting after opening");
-        assert_eq!(classify(Some(at), POINT { x: 300, y: 330 }, None), PointerMove::Free);
-        assert_eq!(classify(Some(at), POINT { x: 300, y: 330 }, Some(SUBMENU)), PointerMove::Free);
-        assert_eq!(classify(Some(at), POINT { x: 310, y: 290 }, Some(SUBMENU)), PointerMove::Aiming);
+        let repeated = walk(&[(0, 300, 300), (10, 300, 300)], Some(SUBMENU));
+        assert_eq!(repeated, PointerMove::Still, "Windows repeats it when a window hides");
+        assert_eq!(walk(&[(0, 300, 300)], None), PointerMove::Still, "the first sighting after opening");
+        assert_eq!(walk(&[(0, 300, 300), (10, 300, 330)], None), PointerMove::Free);
+        assert_eq!(walk(&[(0, 300, 300), (10, 300, 330)], Some(SUBMENU)), PointerMove::Free);
+        assert_eq!(walk(&[(0, 300, 300), (10, 310, 290)], Some(SUBMENU)), PointerMove::Aiming);
+    }
+
+    #[test]
+    fn a_vertical_step_of_a_diagonal_move_keeps_the_aim() {
+        let diagonal = [(0, 300, 300), (8, 304, 304), (16, 308, 308), (24, 308, 309)];
+        assert_eq!(walk(&diagonal, Some(SUBMENU)), PointerMove::Aiming);
+    }
+
+    #[test]
+    fn drifting_sideways_on_the_way_down_the_menu_is_not_aiming() {
+        let tall = RECT { bottom: 1000, ..SUBMENU };
+        let path = |right: i32, down: i32| {
+            (0..=15).map(|step| (step as u64 * 10, 300 + right * step, 300 + down * step)).collect::<Vec<_>>()
+        };
+        assert_eq!(walk(&path(1, 4), Some(tall)), PointerMove::Free, "0.9 s away from the submenu at this speed");
+        assert_eq!(walk(&path(4, 4), Some(tall)), PointerMove::Aiming, "0.1 s away");
+    }
+
+    #[test]
+    fn a_move_that_starts_after_a_pause_aims_at_once() {
+        let started = [(0, 290, 300), (900, 300, 300), (2000, 303, 302), (2010, 307, 306)];
+        assert_eq!(walk(&started, Some(SUBMENU)), PointerMove::Aiming, "the pause doesn't count as slowness");
+    }
+
+    #[test]
+    fn a_pause_or_a_turn_down_the_menu_drops_the_aim() {
+        let paused = [(0, 300, 300), (10, 340, 300), (900, 340, 304)];
+        assert_eq!(walk(&paused, Some(SUBMENU)), PointerMove::Free);
+        let turned = [(0, 300, 300), (10, 340, 300), (60, 340, 330), (120, 340, 360)];
+        assert_eq!(walk(&turned, Some(SUBMENU)), PointerMove::Free);
     }
 
     #[test]
