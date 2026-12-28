@@ -150,3 +150,34 @@ fn the_overlay_leaves_room_for_the_shadows() {
     let room = 40.0 * SHADOW_REACH + 8.0;
     assert!(area.left as f32 <= WINDOW[0] - room && area.bottom as f32 >= WINDOW[3] + room);
 }
+
+fn blurred(silhouette: Silhouette, blur: f32) -> Side {
+    let chrome = Chrome { blur, opacity: 0.6, ..Chrome::default() };
+    let color = Hsla { h: 0.0, s: 0.0, l: 0.5, a: 1.0 };
+    Side::new(Silhouette { opacity: 0.6, ..silhouette }, color, chrome, 1.0)
+}
+
+#[test]
+fn the_blur_starts_as_the_bar_and_rests_as_the_window() {
+    let start = Instant::now();
+    let run = Run::new(blurred(bar(), 6.0), blurred(window(), 30.0), start);
+    let (first, last) = (run.frost(start).unwrap(), run.frost(start + LATE).unwrap());
+    assert_eq!(first.outline, Outline { edges: sides(&bar()), radii: bar().radii.map(|radius| radius as f32) });
+    assert_eq!(last.outline, Outline { edges: sides(&window()), radii: window().radii.map(|radius| radius as f32) });
+    assert_eq!((first.radius, last.radius), (6.0, 30.0));
+    for step in 0..=20 {
+        assert_eq!(run.frost(start + GROW * step / 20).unwrap().level, 1.0, "never lets the screen through sharp");
+    }
+}
+
+#[test]
+fn a_blur_only_one_end_has_comes_or_goes_with_the_growth() {
+    let start = Instant::now();
+    let levels = |from: f32, to: f32| {
+        let run = Run::new(blurred(bar(), from), blurred(window(), to), start);
+        [start, start + LATE].map(|now| run.frost(now).map(|frost| frost.level))
+    };
+    assert_eq!(levels(6.0, 0.0), [Some(1.0), Some(0.0)]);
+    assert_eq!(levels(0.0, 6.0), [Some(0.0), Some(1.0)]);
+    assert_eq!(levels(0.0, 0.0), [None, None]);
+}

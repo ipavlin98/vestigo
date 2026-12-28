@@ -10,8 +10,8 @@ use crate::input::{Changed, TextInput};
 use crate::platform;
 use crate::settings::{self, Settings};
 use crate::theme::{
-    Appearance, Catalog, Pane, Sheet, Slot, Theme, ThemeChoice, ThemeEdits, file_stem, hex, hex_alpha, parse_hex,
-    parse_hex_alpha, rem,
+    Appearance, Catalog, Frosting, Pane, Sheet, Slot, Theme, ThemeChoice, ThemeEdits, choose_blur, file_stem, hex,
+    hex_alpha, parse_hex, parse_hex_alpha, rem, restore_blur,
 };
 use crate::ui::{self, Choice, ColorPick, Hsv, LABEL_GAP, Picker, Slider, slider};
 use gpui::{
@@ -58,6 +58,7 @@ enum Menu {
     Font,
     Rounding,
     Clarity,
+    Blur,
     Role(Paint),
 }
 
@@ -68,6 +69,7 @@ impl MenuId for Menu {
             Self::Font => "font",
             Self::Rounding => "rounding",
             Self::Clarity => "clarity",
+            Self::Blur => "blur",
             Self::Role(_) => "role",
         }
     }
@@ -254,8 +256,42 @@ fn edit(cx: &mut App, apply: impl FnOnce(&Sheet, &mut ThemeEdits)) {
     let Some(sheet) = current_sheet(cx) else { return };
     let mut edits = cx.global::<Settings>().theme_edits.clone();
     apply(&sheet, &mut edits);
-    if edits != cx.global::<Settings>().theme_edits {
-        change(cx, |settings| settings.theme_edits = edits);
+    let before = &cx.global::<Settings>().theme_edits;
+    if edits != *before {
+        let kept = edits.same_opacity(before, &sheet.id);
+        change(cx, |settings| {
+            settings.theme_edits = edits;
+            if !kept {
+                settings.cleared_by_blur.remove(&sheet.id);
+            }
+        });
+    }
+}
+
+fn set_blur(frosting: Frosting, cx: &mut App) {
+    let Some(sheet) = current_sheet(cx) else { return };
+    change(cx, |settings| {
+        let cleared = settings.cleared_by_blur.remove(&sheet.id);
+        if choose_blur(&sheet, &mut settings.theme_edits, frosting, cleared) {
+            settings.cleared_by_blur.insert(sheet.id);
+        }
+    });
+}
+
+fn reset_blur(cx: &mut App) {
+    let Some(sheet) = current_sheet(cx) else { return };
+    change(cx, |settings| {
+        let cleared = settings.cleared_by_blur.remove(&sheet.id);
+        restore_blur(&sheet, &mut settings.theme_edits, cleared);
+    });
+}
+
+fn choose_own_transparency(cx: &mut App) {
+    let Some(sheet) = current_sheet(cx) else { return };
+    if cx.global::<Settings>().cleared_by_blur.contains(&sheet.id) {
+        change(cx, |settings| {
+            settings.cleared_by_blur.remove(&sheet.id);
+        });
     }
 }
 

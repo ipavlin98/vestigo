@@ -1,4 +1,4 @@
-use crate::platform::{self, Area, Silhouette};
+use crate::platform::{self, Area, Frost, Outline, Silhouette};
 use crate::theme::Chrome;
 use curve::{beneath, minimum_jerk};
 use gpui::{
@@ -37,6 +37,7 @@ pub(crate) struct Side {
     silhouette: Silhouette,
     color: Hsla,
     shadow: Vec<MorphShadow>,
+    frost: f32,
 }
 
 impl Side {
@@ -56,7 +57,7 @@ impl Side {
                 }
             })
             .collect();
-        Self { silhouette, color, shadow }
+        Self { silhouette, color, shadow, frost: chrome.frost() * unit }
     }
 }
 
@@ -68,6 +69,7 @@ struct Run {
     to: Silhouette,
     colors: (Rgba, Rgba),
     shadows: (Vec<MorphShadow>, Vec<MorphShadow>),
+    frosts: (f32, f32),
     revealed: Option<Instant>,
 }
 
@@ -77,6 +79,7 @@ struct Step {
     revealed: Option<Instant>,
     panel: f32,
     window: f32,
+    frost: Option<Frost>,
 }
 
 impl Transition {
@@ -86,15 +89,16 @@ impl Transition {
         to: Side,
         covered: impl FnOnce(&mut App) + 'static,
         cx: &mut Context<Self>,
-    ) -> Area {
+    ) -> (Area, Option<Frost>) {
         let run = Run::new(from, to, Instant::now());
         let area = run.area();
         let run = Run { origin: (area.left, area.top), ..run };
         let start = run.start;
+        let frost = run.frost(start);
         self.run = Some(run);
         self.task = Some(cx.spawn(async move |this, cx| drive(this, start, covered, cx).await));
         cx.notify();
-        area
+        (area, frost)
     }
 
     fn reveal(&mut self, now: Instant) {
@@ -135,10 +139,14 @@ async fn drive(this: WeakEntity<Transition>, start: Instant, covered: impl FnOnc
         if settled.is_some() {
             platform::veil_app_window(step.window);
         }
+        if let Some(frost) = step.frost {
+            platform::frost_transition(frost);
+        }
         platform::paint_transition();
         let waited = settled.is_some_and(|since| now >= since + WAIT_LIMIT);
         if step.revealed.is_none() && (settled.is_some() && platform::app_window_revealed() || waited) {
             let _ = this.update(cx, |transition, _| transition.reveal(now));
+            platform::clear_transition();
         }
         if step.revealed.is_some_and(|revealed| now >= revealed + REVEAL) {
             platform::end_transition();
@@ -162,6 +170,7 @@ impl Run {
             to: to.silhouette,
             colors: (tint(from.color, from.silhouette.opacity), tint(to.color, to.silhouette.opacity)),
             shadows: (from.shadow, to.shadow),
+            frosts: (from.frost, to.frost),
             revealed: None,
         }
     }
@@ -191,6 +200,7 @@ impl Run {
             revealed: self.revealed,
             panel: beneath(self.from.opacity, shape.color.a),
             window: beneath(self.to.opacity, shape.color.a),
+            frost: self.frost(now).filter(|_| self.revealed.is_none()),
         }
     }
 
@@ -211,6 +221,17 @@ impl Run {
         let mut color = mix_colors(from, to, progress);
         color.a *= presence;
         Shaped { edges: [l - left, t - top, r - left, b - top], radii, color }
+    }
+
+    fn frost(&self, now: Instant) -> Option<Frost> {
+        let (from, to) = self.frosts;
+        (from > 0.0 || to > 0.0).then(|| {
+            let Shaped { edges, radii, .. } = self.shape(now);
+            let progress = self.progress(now);
+            let whole = |frost: f32| if frost > 0.0 { 1.0 } else { 0.0 };
+            let radius = if from > 0.0 && to > 0.0 { mix(from, to, progress) } else { from.max(to) };
+            Frost { outline: Outline { edges, radii }, radius, level: mix(whole(from), whole(to), progress) }
+        })
     }
 
     /// The shadow the shape casts now, last layer first as shadow windows stack them. Layers go

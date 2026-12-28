@@ -13,8 +13,9 @@ pub(crate) use edit::{
     parse_hex_alpha,
 };
 pub(crate) use quick::{
-    ACCENTS, BACKGROUNDS, Clarity, Roundness, accent, accent_chosen, accent_slots, blur, blur_on, color_slots, colors,
-    contrast, follow_accent, no_shadows, offered, shadows, shadows_on, text_for, theme_accent, translucent,
+    ACCENTS, BACKGROUNDS, BLUR_MOST, Clarity, Frosting, Roundness, accent, accent_chosen, accent_slots, choose_blur,
+    color_slots, colors, contrast, follow_accent, no_shadows, offered, restore_blur, see_through, shadows, shadows_on,
+    text_for, theme_accent, translucent,
 };
 
 use gpui::{
@@ -238,14 +239,22 @@ fn full() -> f32 {
 pub(crate) struct Chrome {
     pub(crate) corners: Corners,
     pub(crate) opacity: f32,
-    pub(crate) blur: bool,
+    #[serde(deserialize_with = "blur_radius")]
+    pub(crate) blur: f32,
     pub(crate) shadow: Vec<ShadowLayer>,
 }
 
 impl Chrome {
-    pub(crate) fn frosted(&self) -> bool {
-        self.blur && self.opacity < 1.0
+    pub(crate) fn frost(&self) -> f32 {
+        if self.opacity < 1.0 { self.blur } else { 0.0 }
     }
+}
+
+fn blur_radius<'de, D: serde::Deserializer<'de>>(source: D) -> Result<f32, D::Error> {
+    let value = serde_json::Value::deserialize(source)?;
+    quick::blur_of(&value)
+        .map(|radius| radius as f32)
+        .ok_or_else(|| serde::de::Error::custom(format!("blur must be from 0 to {}", quick::BLUR_MOST)))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

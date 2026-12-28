@@ -1,14 +1,16 @@
 use super::super::{Row, setting_row};
 use super::ThemeEditor;
-use super::{ACCENT, BACKGROUND, Menu, Paint, TEXT, cluster, edit, follow_background, reset_colors, set, set_paint};
+use super::{
+    ACCENT, BACKGROUND, Menu, Paint, TEXT, choose_own_transparency, cluster, edit, follow_background, reset_blur,
+    reset_colors, set, set_blur, set_paint,
+};
 use crate::assets;
 use crate::i18n::Strings;
 use crate::theme::{
-    ACCENTS, BACKGROUNDS, Clarity, Pane, Roundness, Sheet, Slot, Theme, accent, accent_chosen, accent_slots, blur,
-    blur_on, follow_accent, hex, no_shadows, offered, parse_hex, shadows, shadows_on, text_for, theme_accent,
-    translucent,
+    ACCENTS, BACKGROUNDS, Clarity, Frosting, Roundness, Sheet, Slot, Theme, accent, accent_chosen, accent_slots,
+    follow_accent, hex, no_shadows, offered, parse_hex, see_through, shadows, shadows_on, text_for, theme_accent,
 };
-use crate::ui::{Choice, disabled_toggle, icon_button, preset, toggle};
+use crate::ui::{Choice, icon_button, preset, toggle};
 use gpui::{AnyElement, App, SharedString, Window, prelude::*};
 use serde_json::Value;
 
@@ -50,6 +52,15 @@ fn clarity_label(level: Clarity, strings: &Strings) -> &'static str {
         Clarity::Light => strings.clarity_light,
         Clarity::Medium => strings.clarity_medium,
         Clarity::Strong => strings.clarity_strong,
+    }
+}
+
+fn frosting_label(level: Frosting, strings: &Strings) -> &'static str {
+    match level {
+        Frosting::None => strings.blur_none,
+        Frosting::Light => strings.blur_light,
+        Frosting::Medium => strings.blur_medium,
+        Frosting::Strong => strings.blur_strong,
     }
 }
 
@@ -124,13 +135,7 @@ impl ThemeEditor {
             (theme, strings),
             window,
         );
-        let blurred = blur_on(sheet);
-        let blur = if Pane::ALL.into_iter().any(|pane| translucent(sheet, pane)) {
-            toggle("theme-blur", blurred, theme)
-                .on_click(move |_, _, cx| edit(cx, |sheet, edits| edits.apply(sheet, &blur(!blurred))))
-        } else {
-            disabled_toggle("theme-blur", theme)
-        };
+        let blur = self.blur_menu(sheet, theme, strings, window);
         let lit = shadows_on(sheet);
         let shadow = toggle("theme-shadows", lit, theme).on_click(move |_, _, cx| {
             edit(
@@ -144,7 +149,7 @@ impl ThemeEditor {
             setting_row(strings.font, vec![strings.font_hint.into()], vec![self.font_menu(sheet, theme, window)]),
             setting_row(strings.rounding, vec![strings.rounding_hint.into()], vec![rounding]),
             setting_row(strings.transparency, vec![strings.transparency_hint.into()], vec![clarity]),
-            setting_row(strings.window_blur, vec![strings.window_blur_hint.into()], vec![blur.into_any_element()]),
+            setting_row(strings.window_blur, vec![strings.window_blur_hint.into()], vec![blur]),
             setting_row(
                 strings.window_shadows,
                 vec![strings.window_shadows_hint.into()],
@@ -166,10 +171,37 @@ impl ThemeEditor {
         self.dropdown(
             menu,
             picker,
-            move |choice, cx| match choice {
-                Pick::Theme => edit(cx, |sheet, edits| edits.reset_all(&sheet.id, &slots)),
+            move |choice, cx| {
+                match choice {
+                    Pick::Theme => edit(cx, |sheet, edits| edits.reset_all(&sheet.id, &slots)),
+                    Pick::Custom => return,
+                    Pick::Level(level) => edit(cx, |sheet, edits| edits.apply(sheet, &look(level))),
+                }
+                if menu == Menu::Clarity {
+                    choose_own_transparency(cx);
+                }
+            },
+            theme,
+            window,
+        )
+        .into_any_element()
+    }
+
+    fn blur_menu(&self, sheet: &Sheet, theme: &Theme, strings: &Strings, window: &Window) -> AnyElement {
+        let slots = Frosting::slots();
+        let current = match pick(sheet, &slots, &Frosting::ALL, Frosting::look) {
+            Pick::Custom | Pick::Level(_) if !see_through(sheet) => Pick::Level(Frosting::None),
+            picked => picked,
+        };
+        let label = |level| frosting_label(level, strings);
+        let picker = self.picker(Menu::Blur, choices(current, &Frosting::ALL, label, strings), current, theme);
+        self.dropdown(
+            Menu::Blur,
+            picker,
+            |choice, cx| match choice {
+                Pick::Theme => reset_blur(cx),
                 Pick::Custom => {}
-                Pick::Level(level) => edit(cx, |sheet, edits| edits.apply(sheet, &look(level))),
+                Pick::Level(level) => set_blur(level, cx),
             },
             theme,
             window,

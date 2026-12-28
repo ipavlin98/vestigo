@@ -93,7 +93,7 @@ impl Floating {
             }
         }
         paint_now(hwnd);
-        self.sync_backdrop(chrome.blur, rect, region);
+        self.sync_backdrop(chrome.frost() * ratio, rect, region);
         if hidden {
             cloak(hwnd, false);
         }
@@ -128,15 +128,15 @@ impl Floating {
         self.region = Some(region);
     }
 
-    fn sync_backdrop(&mut self, blur: bool, rect: RECT, region: Shape) {
-        if !blur {
+    fn sync_backdrop(&mut self, blur: f32, rect: RECT, region: Shape) {
+        if blur <= 0.0 {
             if let Some(backdrop) = self.backdrop.as_ref() {
                 backdrop.hide();
             }
             return;
         }
         if let Some(backdrop) = Backdrop::ensure(&mut self.backdrop, WS_EX_TOPMOST, self.what) {
-            backdrop.place(self.hwnd, rect, region);
+            backdrop.place(self.hwnd, rect, region, blur, 1.0);
         }
     }
 }

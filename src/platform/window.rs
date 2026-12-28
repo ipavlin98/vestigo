@@ -44,6 +44,7 @@ mod transition;
 
 use shadow::{Look, Shadow};
 
+pub(crate) use backdrop::{Frost, Outline};
 pub(crate) use borderless::{
     Caption, app_window_hidden, app_window_in_sight, app_window_silhouette, attach_app_window, hide_app_window,
     show_app_window, style_app_window, veil_app_window,
@@ -54,16 +55,15 @@ pub(crate) use menu::{
 };
 pub(crate) use prompt::{note_change, note_placing};
 pub(crate) use transition::{
-    Area, Silhouette, app_window_on_hold, app_window_revealed, attach_transition, begin_transition, end_transition,
-    hold_app_window, paint_transition, release_app_window,
+    Area, Silhouette, app_window_on_hold, app_window_revealed, attach_transition, begin_transition, clear_transition,
+    end_transition, frost_transition, hold_app_window, paint_transition, release_app_window,
 };
 
 const BASE_DPI: f32 = 96.0;
 const CENTER_TOP: f32 = 0.2;
 const FRAMELESS: usize = 1;
 const COLD_WARM_UP: Duration = Duration::from_millis(20);
-const ARC_STEP: f32 = 2.0;
-const ARC_REACH: f32 = 1.0;
+const ARC_REACH: f32 = 0.75;
 const FADE_TIME: Duration = Duration::from_millis(200);
 const FADE_TIMER: usize = 0x5646;
 const FADE_TICK_MS: u32 = 10;
@@ -78,7 +78,7 @@ thread_local! {
     static GRIP: Cell<Option<RECT>> = const { Cell::new(None) };
     static DRAG_START: Cell<Option<RECT>> = const { Cell::new(None) };
     static OPACITY: Cell<Option<f32>> = const { Cell::new(None) };
-    static BLUR: Cell<bool> = const { Cell::new(false) };
+    static BLUR: Cell<f32> = const { Cell::new(0.0) };
     static BACKDROP: RefCell<Option<Backdrop>> = const { RefCell::new(None) };
     static SHADOW: RefCell<Option<Shadow>> = const { RefCell::new(None) };
     static DOCKED: RefCell<Option<(Anchor, Layout)>> = const { RefCell::new(None) };
@@ -137,25 +137,21 @@ impl Shape {
 }
 
 fn outline(rect: RECT, [top_left, top_right, bottom_right, bottom_left]: [i32; 4]) -> Vec<POINT> {
-    use std::f32::consts::FRAC_PI_2;
-    let corners = [
-        (rect.left + top_left, rect.top + top_left, top_left, 2.0),
-        (rect.right - top_right, rect.top + top_right, top_right, 3.0),
-        (rect.right - bottom_right, rect.bottom - bottom_right, bottom_right, 0.0),
-        (rect.left + bottom_left, rect.bottom - bottom_left, bottom_left, 1.0),
-    ];
-    let mut points = Vec::new();
-    for (center_x, center_y, radius, quarter) in corners {
-        let steps = ((radius as f32 / ARC_STEP).ceil() as usize).max(1);
-        let reach = if radius > 0 { radius as f32 + ARC_REACH } else { 0.0 };
-        points.extend((0..=steps).map(|step| {
-            let angle = (quarter + step as f32 / steps as f32) * FRAC_PI_2;
-            let x = (center_x as f32 + reach * angle.cos()).round() as i32;
-            let y = (center_y as f32 + reach * angle.sin()).round() as i32;
-            POINT { x: x.clamp(rect.left, rect.right), y: y.clamp(rect.top, rect.bottom) }
-        }));
-    }
-    points
+    let RECT { left, top, right, bottom } = rect;
+    let steps = |radius: i32| (0..radius.max(1)).map(move |row| (row, arc_inset(radius, row)));
+    let edge = |x: i32, from: i32, to: i32| [POINT { x, y: from }, POINT { x, y: to }];
+    let up_left = steps(top_left).rev().flat_map(|(row, inset)| edge(left + inset, top + row + 1, top + row));
+    let down_right = steps(top_right).flat_map(|(row, inset)| edge(right - inset, top + row, top + row + 1));
+    let in_right =
+        steps(bottom_right).rev().flat_map(|(row, inset)| edge(right - inset, bottom - row - 1, bottom - row));
+    let in_left = steps(bottom_left).flat_map(|(row, inset)| edge(left + inset, bottom - row, bottom - row - 1));
+    up_left.chain(down_right).chain(in_right).chain(in_left).collect()
+}
+
+fn arc_inset(radius: i32, row: i32) -> i32 {
+    let rise = radius as f32 - row as f32 - 0.5;
+    let half = ((radius as f32 + ARC_REACH).powi(2) - rise.powi(2)).max(0.0).sqrt();
+    ((radius as f32 - half - 0.5).ceil() as i32).max(0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -274,17 +270,22 @@ fn follow_panel(hwnd: HWND) {
     card::follow();
 }
 
+fn backdrop_level() -> f32 {
+    FADE.get().map_or(1.0, |start| glass::behind(OPACITY.get().unwrap_or(1.0), fade_share(start)))
+}
+
 fn sync_backdrop(hwnd: HWND, region: Shape) {
     BACKDROP.with(|cell| {
         let Ok(mut backdrop) = cell.try_borrow_mut() else { return };
-        if !BLUR.get() {
+        let blur = BLUR.get();
+        if blur <= 0.0 {
             if let Some(backdrop) = backdrop.as_ref() {
                 backdrop.hide();
             }
             return;
         }
         if let Some(backdrop) = Backdrop::ensure(&mut backdrop, WS_EX_TOPMOST, "search window") {
-            backdrop.place(hwnd, on_screen(hwnd, region), region);
+            backdrop.place(hwnd, on_screen(hwnd, region), region, blur, backdrop_level());
         }
     });
 }
@@ -363,6 +364,7 @@ pub(crate) fn place(anchor: Anchor, layout: Layout) {
         bottom: panel.bottom - window.top,
     };
     let chrome = layout.chrome;
+    let blur = chrome.frost() * ratio;
     let region = Shape::new(bounds, chrome.corners, ratio);
     let look = Look { layers: chrome.shadow, radii: region.radii.map(|radius| radius as f32) };
     let grip = physical(layout.grip, ratio);
@@ -375,7 +377,7 @@ pub(crate) fn place(anchor: Anchor, layout: Layout) {
     if OPACITY.replace(Some(chrome.opacity)) != Some(chrome.opacity) {
         glass::opacity(hwnd, chrome.opacity);
     }
-    BLUR.set(chrome.blur);
+    BLUR.set(blur);
 
     let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
     let shrinks = visible && !PANEL.get().is_some_and(|old| contains(panel, old));
@@ -556,14 +558,40 @@ fn start_fade(hwnd: HWND) {
 
 fn step_fade(hwnd: HWND) {
     let Some(start) = FADE.get() else { return };
-    let progress = start.elapsed().as_secs_f32() / FADE_TIME.as_secs_f32();
-    if progress >= 1.0 {
+    if start.elapsed() >= FADE_TIME {
         finish_fade(hwnd);
         return;
     }
-    let eased = 1.0 - (1.0 - progress).powi(3);
-    glass::alpha(hwnd, OPACITY.get().unwrap_or(1.0) * eased);
-    with_shadow(|shadow| shadow.fade(eased));
+    let share = fade_share(start);
+    let opacity = OPACITY.get().unwrap_or(1.0);
+    glass::alpha(hwnd, opacity * share);
+    fade_backdrop(glass::behind(opacity, share));
+    with_shadow(|shadow| shadow.fade(share));
+}
+
+fn fade_share(start: Instant) -> f32 {
+    let progress = (start.elapsed().as_secs_f32() / FADE_TIME.as_secs_f32()).min(1.0);
+    1.0 - (1.0 - progress).powi(3)
+}
+
+fn fade_backdrop(level: f32) {
+    BACKDROP.with(|cell| {
+        if let Ok(mut backdrop) = cell.try_borrow_mut()
+            && let Some(backdrop) = backdrop.as_mut()
+        {
+            backdrop.fade(level);
+        }
+    });
+}
+
+fn hide_panel_backdrop() {
+    BACKDROP.with(|cell| {
+        if let Ok(backdrop) = cell.try_borrow()
+            && let Some(backdrop) = backdrop.as_ref()
+        {
+            backdrop.hide();
+        }
+    });
 }
 
 fn finish_fade(hwnd: HWND) {
@@ -572,6 +600,7 @@ fn finish_fade(hwnd: HWND) {
     }
     let _ = unsafe { KillTimer(Some(hwnd), FADE_TIMER) };
     glass::alpha(hwnd, OPACITY.get().unwrap_or(1.0));
+    fade_backdrop(1.0);
     with_shadow(|shadow| shadow.fade(1.0));
 }
 
@@ -622,13 +651,7 @@ pub(crate) fn hide() {
     DOCKED.set(None);
     card::place_card(None);
     with_shadow(|shadow| shadow.hide());
-    BACKDROP.with(|cell| {
-        if let Ok(backdrop) = cell.try_borrow()
-            && let Some(backdrop) = backdrop.as_ref()
-        {
-            backdrop.hide();
-        }
-    });
+    hide_panel_backdrop();
     if let Some(hwnd) = ours() {
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
@@ -722,6 +745,7 @@ fn physical(value: f32, ratio: f32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Graphics::Gdi::PtInRegion;
 
     const WORK: RECT = RECT { left: 0, top: 0, right: 2000, bottom: 1000 };
 
@@ -739,5 +763,28 @@ mod tests {
     fn a_bar_that_would_leave_the_screen_is_pulled_back_onto_it() {
         assert_eq!(panel_on_screen(980, (0, 50), WORK), 950);
         assert_eq!(panel_on_screen(-420, (400, 50), WORK), -400);
+    }
+
+    #[test]
+    fn a_window_region_keeps_every_pixel_its_antialiased_corners_touch() {
+        const SIDE: i32 = 100;
+        for radius in 1..=40 {
+            let rect = RECT { left: 0, top: 0, right: SIDE, bottom: SIDE };
+            let region = Shape { rect, radii: [radius; 4] }.create();
+            for drawn in [radius as f32 - 0.5, radius as f32, radius as f32 + 0.5] {
+                for (x, y) in (0..radius).flat_map(|y| (0..radius).map(move |x| (x, y))) {
+                    let from_center = (drawn - x as f32 - 0.5).max(0.0).hypot((drawn - y as f32 - 0.5).max(0.0));
+                    if from_center - drawn >= 0.5 {
+                        continue;
+                    }
+                    let (across, down) = (SIDE - 1 - x, SIDE - 1 - y);
+                    for (x, y) in [(x, y), (across, y), (x, down), (across, down)] {
+                        assert!(unsafe { PtInRegion(region, x, y) }.as_bool(), "radius {drawn} loses {x}, {y}");
+                    }
+                }
+            }
+            assert!(radius < 4 || !unsafe { PtInRegion(region, 0, 0) }.as_bool());
+            let _ = unsafe { DeleteObject(region.into()) };
+        }
     }
 }

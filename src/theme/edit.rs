@@ -1,5 +1,6 @@
 use super::Corners;
 use super::catalog::{Object, merge, resolve_palette};
+use super::quick::blur_of;
 use gpui::{Hsla, Rgba, SharedString};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -138,13 +139,10 @@ impl Slot {
         match self {
             Self::Corners(_) => corners(original) == corners(value),
             Self::Shadow(_) => layers(original) == layers(value),
-            Self::Palette(_)
-            | Self::Element(..)
-            | Self::Font
-            | Self::Zoom
-            | Self::Radius(_)
-            | Self::Opacity(_)
-            | Self::Blur(_) => same(original, value),
+            Self::Palette(_) | Self::Element(..) | Self::Font | Self::Zoom | Self::Radius(_) | Self::Opacity(_) => {
+                same(original, value)
+            }
+            Self::Blur(_) => blur_of(original) == blur_of(value),
         }
     }
 }
@@ -175,6 +173,13 @@ pub(crate) struct ThemeEdits(BTreeMap<String, Object>);
 impl ThemeEdits {
     pub(crate) fn of(&self, id: &str) -> Option<&Object> {
         self.0.get(id)
+    }
+
+    pub(crate) fn same_opacity(&self, other: &Self, id: &str) -> bool {
+        let opacity = |edits: &Self, pane: Pane| {
+            edits.of(id).and_then(|overlay| lookup(overlay, &Slot::Opacity(pane).path())).cloned()
+        };
+        Pane::ALL.into_iter().all(|pane| opacity(self, pane) == opacity(other, pane))
     }
 
     pub(crate) fn set(&mut self, sheet: &Sheet, slot: &Slot, value: Value) {
@@ -306,8 +311,8 @@ impl Sheet {
         self.value(slot).and_then(Value::as_f64).unwrap_or_default()
     }
 
-    pub(crate) fn flag(&self, slot: &Slot) -> bool {
-        self.value(slot).and_then(Value::as_bool).unwrap_or_default()
+    pub(crate) fn blur(&self, pane: Pane) -> f64 {
+        self.value(&Slot::Blur(pane)).and_then(blur_of).unwrap_or_default()
     }
 
     pub(crate) fn corners(&self, pane: Pane) -> Corners {

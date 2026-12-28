@@ -639,6 +639,18 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Corners;
+
+    #[test]
+    fn rows_share_the_centre_of_the_menu_corners() {
+        let round =
+            |radius: f32| Corners { top_left: radius, top_right: radius, bottom_right: radius, bottom_left: radius };
+        assert_eq!(panel::row_radius(round(12.0), 6.0), 8.0);
+        assert_eq!(panel::row_radius(round(8.0), 4.0), 4.0);
+        assert_eq!(panel::row_radius(Corners { top_left: 0.0, top_right: 0.0, ..round(12.0) }, 6.0), 8.0);
+        assert_eq!(panel::row_radius(round(4.0), 2.0), 2.0, "no room for a common centre");
+        assert_eq!(panel::row_radius(round(0.0), 6.0), 0.0);
+    }
 
     fn level(entries: Vec<MenuEntry>, selected: Option<usize>) -> Level {
         Level { entries, selected, parent: None, panel: ROOT }
