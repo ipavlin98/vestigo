@@ -670,7 +670,7 @@ fn client(hwnd: HWND) -> RECT {
     RECT { left: origin.x, top: origin.y, right: origin.x + rect.right, bottom: origin.y + rect.bottom }
 }
 
-fn frame(hwnd: HWND) -> RECT {
+pub(super) fn frame(hwnd: HWND) -> RECT {
     let mut rect = RECT::default();
     let visible = unsafe {
         DwmGetWindowAttribute(

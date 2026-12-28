@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use tap::CtrlTap;
 use trail::Trail;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -32,11 +32,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, CallNextHookEx, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
     EVENT_SYSTEM_MINIMIZESTART, FindWindowW, GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetMessageW,
-    GetParent, GetShellWindow, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK, IsWindowVisible,
-    KBDLLHOOKSTRUCT, KillTimer, LLKHF_INJECTED, MSG, MSGFLT_ALLOW, OBJID_WINDOW, PostMessageW, PostQuitMessage,
-    RegisterClassW, RegisterWindowMessageW, SPI_SETCLIENTAREAANIMATION, SendMessageW, SetTimer, TranslateMessage,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    GetParent, GetShellWindow, GetWindowThreadProcessId, HC_ACTION, HHOOK, IsWindowVisible, KBDLLHOOKSTRUCT, KillTimer,
+    LLKHF_INJECTED, MSG, MSGFLT_ALLOW, OBJID_WINDOW, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SPI_SETCLIENTAREAANIMATION, SendMessageW, SetTimer, TranslateMessage, WM_APP, WM_CLOSE,
+    WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -561,15 +561,12 @@ pub(super) fn fullscreen(hwnd: HWND) -> bool {
     if hwnd.is_invalid() || class_name_in(hwnd, &SHELL_CLASSES) {
         return false;
     }
-    let mut rect = RECT::default();
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    unsafe {
-        if GetWindowRect(hwnd, &mut rect).is_err()
-            || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool()
-        {
-            return false;
-        }
+    if !unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool() {
+        return false;
     }
+    // The outer window rectangle includes invisible resize borders that can cover the taskbar.
+    let rect = window::frame(hwnd);
     let screen = info.rcMonitor;
     rect.left <= screen.left && rect.top <= screen.top && rect.right >= screen.right && rect.bottom >= screen.bottom
 }
