@@ -66,17 +66,17 @@
     "launcher": {
       "corners": 0,
       "opacity": 1,
-      "blur": false,
+      "blur": 0,
       "shadow": [
         { "color": "shadow", "opacity": 0.28, "y": 8, "blur": 32 },
         { "color": "shadow", "opacity": 0.14, "y": 1, "blur": 6 }
       ]
     },
-    "dialog": { "corners": 0, "opacity": 1, "blur": false, "shadow": [] },
+    "dialog": { "corners": 0, "opacity": 1, "blur": 0, "shadow": [] },
     "explorer": {
       "corners": 0,
       "opacity": 1,
-      "blur": false,
+      "blur": 0,
       "shadow": [
         { "color": "shadow", "opacity": 0.28, "y": 8, "blur": 32 },
         { "color": "shadow", "opacity": 0.14, "y": 1, "blur": 6 }
@@ -85,7 +85,7 @@
     "app": {
       "corners": 0,
       "opacity": 1,
-      "blur": false,
+      "blur": 0,
       "shadow": [
         { "color": "shadow", "opacity": 0.28, "y": 8, "blur": 32 },
         { "color": "shadow", "opacity": 0.14, "y": 1, "blur": 6 }

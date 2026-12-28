@@ -9,7 +9,7 @@ use super::{CONTEXT, MENU_EDGE, Menu, MenuEntry, MenuIcon, MenuItem, ROOT};
 use crate::assets;
 use crate::platform::{IconSource, MenuAt};
 use crate::settings::Settings;
-use crate::theme::{BASE_REM, GRID, Theme, pixels, rem};
+use crate::theme::{BASE_REM, Corners, GRID, Theme, pixels, rem};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
     ScrollHandle, SharedString, Stateful, Subscription, Window, div, img, point, prelude::*, px,
@@ -230,13 +230,21 @@ impl Render for Panel {
         let pixels = self.pixels();
         let replace_small = cx.global::<Settings>().replace_small_icons;
         let icons = has_icons(&level.entries);
+        let radius = row_radius(corners, theme.radius.small);
         let mark = Mark::default();
-        let fill = Fill { radius: theme.radius.small, color: theme.results.selected };
+        let fill = Fill { radius, color: theme.results.selected };
         let indicator = mark.indicator(fill);
         let rows = level.entries.iter().enumerate().map(|(row, entry)| match entry {
             MenuEntry::Item(item) => {
-                let look =
-                    Look { selected: level.selected == Some(row), icons, pixels, replace_small, area, fits: self.fits };
+                let look = Look {
+                    selected: level.selected == Some(row),
+                    icons,
+                    pixels,
+                    replace_small,
+                    area,
+                    fits: self.fits,
+                    radius,
+                };
                 let zone = zone(&self.menu, (depth, row), &level.entries);
                 item_row(zone, row, item, look, &mark, theme, cx)
             }
@@ -291,6 +299,12 @@ struct Look {
     replace_small: bool,
     area: Bounds<gpui::Pixels>,
     fits: bool,
+    radius: f32,
+}
+
+pub(super) fn row_radius(corners: Corners, plain: f32) -> f32 {
+    let outer = corners.all().into_iter().fold(0., f32::max);
+    if outer > FILL_GAP { outer - FILL_GAP } else { plain.min(outer) }
 }
 
 fn on<A: gpui::Action>(
@@ -343,7 +357,7 @@ fn item_row(
         .flex()
         .items_center()
         .gap(rem(LABEL_GAP))
-        .rounded(rem(theme.radius.small))
+        .rounded(rem(look.radius))
         .relative()
         .child(zone)
         .when(look.selected, |element| element.child(mark.spot()))

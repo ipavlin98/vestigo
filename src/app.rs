@@ -313,8 +313,8 @@ impl Shell {
     }
 
     /// Opens the Vestigo window from the search window: the bar grows into the window when the
-    /// user can't see the window (hidden, minimized or covered by other windows) and neither is
-    /// blurred, otherwise the bar just hides and the window comes forward.
+    /// user can't see the window (hidden, minimized or covered by other windows),
+    /// otherwise the bar just hides and the window comes forward.
     fn expand(&mut self, expand: &Expand, cx: &mut Context<Self>) {
         let (page, query) = match expand {
             Expand::Search(query) => (Page::Search, Some(query.clone())),
@@ -329,9 +329,8 @@ impl Shell {
         let looks = launcher.update(cx, |launcher, window, cx| (ui::pixel_ratio(window), launcher.chrome(cx)));
         let (bar_unit, bar) = looks.unwrap_or((1.0, None));
         let bar = bar.unwrap_or_default();
-        let frosted = bar.frosted() || cx.global::<Theme>().windows.app.frosted();
         let Some(transition) =
-            self.transition.filter(|_| !frosted && !platform::motion_reduced() && !platform::app_window_in_sight())
+            self.transition.filter(|_| !platform::motion_reduced() && !platform::app_window_in_sight())
         else {
             leave(cx);
             self.open_app_window(page, query.as_deref(), cx);
@@ -354,7 +353,7 @@ impl Shell {
                 let (from, to) = (side(from, looks.0), side(to, looks.1));
                 transition.update(cx, |transition, _, cx| transition.start(from, to, leave, cx)).ok()
             });
-            if !area.is_some_and(platform::begin_transition) {
+            if !area.is_some_and(|(area, frost)| platform::begin_transition(area, frost)) {
                 let _ = transition.update(cx, |transition, _, cx| transition.finish(cx));
                 platform::end_transition();
                 cx.update(leave);

@@ -716,7 +716,7 @@ fn menu<T: Clone + PartialEq + 'static>(
             )
             .on_click(move |_, window, cx| pick(value.clone(), window, cx))
     });
-    let radius = theme.radius.large;
+    let radius = around_fill(theme.radius.small);
     let list = div()
         .id(OPTIONS_ID)
         .max_h(rem(MENU_HEIGHT))
@@ -739,6 +739,10 @@ fn menu<T: Clone + PartialEq + 'static>(
         .child(list)
         .child(edge_fades(scroll, colors.menu, FILL_GAP))
         .child(frame(radius, colors.frame))
+}
+
+fn around_fill(fill: f32) -> f32 {
+    if fill > 0.0 { fill + FILL_GAP } else { 0.0 }
 }
 
 fn menu_rows(chosen: usize, count: usize, window: &Window) -> (Pixels, Pixels, Pixels) {

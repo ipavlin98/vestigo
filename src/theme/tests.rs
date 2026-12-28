@@ -113,7 +113,7 @@ fn every_shipped_theme_is_opaque_without_blur_and_casts_the_same_soft_shadow() {
         let theme = named(&catalog, &entry.id);
         for chrome in theme.windows.all() {
             assert_eq!(chrome.opacity, 1.0, "{}", entry.id);
-            assert!(!chrome.blur, "{}", entry.id);
+            assert!(chrome.blur == 0.0, "{}", entry.id);
         }
         let strengths: Vec<f32> = theme.windows.app.shadow.iter().map(|layer| layer.color.a * layer.opacity).collect();
         assert_eq!(strengths.len(), 2, "{}", entry.id);
@@ -257,10 +257,14 @@ fn a_reset_brings_back_one_value_or_the_whole_theme() {
     assert_eq!(dark.number(&opacity), 0.8);
     edits.reset("dark", &opacity);
     let dark = sheet(&catalog, "dark", &edits);
-    assert_eq!((dark.number(&opacity), dark.flag(&blur)), (1.0, true));
+    assert_eq!(
+        (dark.number(&opacity), dark.blur(Pane::Launcher)),
+        (1.0, 6.0),
+        "an on or off of older versions is a light blur"
+    );
     edits.clear("dark");
     assert!(!sheet(&catalog, "dark", &edits).has_edits());
-    assert!(sheet(&catalog, "light", &edits).flag(&blur), "other themes keep their changes");
+    assert!(sheet(&catalog, "light", &edits).blur(Pane::Launcher) > 0.0, "other themes keep their changes");
 }
 
 #[test]
@@ -392,14 +396,63 @@ fn transparency_and_blur_switch_separately_on_every_window() {
     let mut edits = ThemeEdits::default();
     edits.apply(&sheet(&catalog, "dark", &edits), &Clarity::Medium.look());
     let windows = edited(&catalog, "dark", &edits).windows;
-    assert!(windows.all().iter().all(|chrome| chrome.opacity == 0.84 && !chrome.blur));
-    assert!(!blur_on(&sheet(&catalog, "dark", &edits)));
-    edits.apply(&sheet(&catalog, "dark", &edits), &blur(true));
+    assert!(windows.all().iter().all(|chrome| chrome.opacity == 0.84 && chrome.blur == 0.0));
+    assert!(
+        !choose_blur(&sheet(&catalog, "dark", &edits), &mut edits, Frosting::Medium, false),
+        "the transparency was there"
+    );
     let windows = edited(&catalog, "dark", &edits).windows;
-    assert!(windows.all().iter().all(|chrome| chrome.opacity == 0.84 && chrome.blur));
-    edits.apply(&sheet(&catalog, "dark", &edits), &blur(false));
+    assert!(windows.all().iter().all(|chrome| chrome.opacity == 0.84 && chrome.blur == 14.0));
+    choose_blur(&sheet(&catalog, "dark", &edits), &mut edits, Frosting::None, false);
+    assert!(
+        edited(&catalog, "dark", &edits)
+            .windows
+            .all()
+            .iter()
+            .all(|chrome| chrome.opacity == 0.84 && chrome.blur == 0.0)
+    );
     edits.apply(&sheet(&catalog, "dark", &edits), &Clarity::Solid.look());
     assert_eq!(edits, ThemeEdits::default(), "solid without blur is how the built-in themes come");
+}
+
+#[test]
+fn blur_brings_its_own_transparency_and_takes_only_that_away() {
+    let catalog = load(&[]);
+    let looks = |edits: &ThemeEdits| {
+        edited(&catalog, "dark", edits).windows.all().map(|chrome| (chrome.opacity, chrome.blur)).to_vec()
+    };
+    let mut edits = ThemeEdits::default();
+    let cleared = choose_blur(&sheet(&catalog, "dark", &edits), &mut edits, Frosting::Light, false);
+    assert!(cleared && looks(&edits) == [(0.92, 6.0); 4]);
+    let cleared = choose_blur(&sheet(&catalog, "dark", &edits), &mut edits, Frosting::Strong, cleared);
+    assert!(cleared && looks(&edits) == [(0.92, 30.0); 4], "a stronger blur keeps the transparency its own");
+    let lit = edits.clone();
+    assert!(!choose_blur(&sheet(&catalog, "dark", &edits), &mut edits, Frosting::None, cleared));
+    assert_eq!(edits, ThemeEdits::default());
+
+    let mut kept = lit.clone();
+    choose_blur(&sheet(&catalog, "dark", &kept), &mut kept, Frosting::None, false);
+    assert_eq!(looks(&kept), [(0.92, 0.0); 4], "chosen by the user since");
+
+    let mut solid = lit.clone();
+    solid.apply(&sheet(&catalog, "dark", &solid), &Clarity::Solid.look());
+    assert!(!solid.same_opacity(&lit, "dark"));
+    assert!(!see_through(&sheet(&catalog, "dark", &solid)), "nothing shows through to blur");
+    assert!(choose_blur(&sheet(&catalog, "dark", &solid), &mut solid, Frosting::Light, false));
+    assert_eq!(looks(&solid), [(0.92, 6.0); 4]);
+}
+
+#[test]
+fn resetting_blur_returns_the_theme_and_keeps_transparency_chosen_by_hand() {
+    let catalog = load(&[]);
+    let mut edits = ThemeEdits::default();
+    choose_blur(&sheet(&catalog, "dark", &edits), &mut edits, Frosting::Medium, false);
+    let mut own = edits.clone();
+    restore_blur(&sheet(&catalog, "dark", &own), &mut own, false);
+    let windows = edited(&catalog, "dark", &own).windows;
+    assert!(windows.all().iter().all(|chrome| chrome.opacity == 0.92 && chrome.blur == 0.0));
+    restore_blur(&sheet(&catalog, "dark", &edits), &mut edits, true);
+    assert_eq!(edits, ThemeEdits::default());
 }
 
 #[test]

@@ -24,7 +24,7 @@ use anyhow::{Context, Result, bail};
 use gpui::Global;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -160,6 +160,7 @@ fn adopt(legacy: &Path, current: &Path, keep: &[&str]) -> Result<bool> {
 pub(crate) struct Settings {
     pub(crate) theme: ThemeChoice,
     pub(crate) theme_edits: ThemeEdits,
+    pub(crate) cleared_by_blur: BTreeSet<String>,
     pub(crate) zoom: Zoom,
     pub(crate) language: LanguageChoice,
     pub(crate) recent: bool,
@@ -194,6 +195,7 @@ impl Default for Settings {
         Self {
             theme: ThemeChoice::default(),
             theme_edits: ThemeEdits::default(),
+            cleared_by_blur: BTreeSet::new(),
             zoom: Zoom::default(),
             language: LanguageChoice::default(),
             recent: true,
