@@ -13,9 +13,9 @@ pub(crate) use edit::{
     parse_hex_alpha,
 };
 pub(crate) use quick::{
-    ACCENTS, BACKGROUNDS, BLUR_MOST, Clarity, Frosting, Roundness, accent, accent_chosen, accent_slots, choose_blur,
-    color_slots, colors, contrast, follow_accent, no_shadows, offered, restore_blur, see_through, shadows, shadows_on,
-    text_for, theme_accent, translucent,
+    ACCENTS, BACKGROUNDS, BLUR_MOST, Clarity, Frosting, Roundness, accent, accent_chosen, accent_slots, blur_changed,
+    choose_blur, color_slots, colors, contrast, follow_accent, no_shadows, offered, restore_blur, see_through,
+    shadow_slots, shadows, shadows_on, text_for, theme_accent, translucent,
 };
 
 use gpui::{

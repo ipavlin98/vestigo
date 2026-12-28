@@ -4,14 +4,14 @@ use super::{
     ACCENT, BACKGROUND, Menu, Paint, TEXT, choose_own_transparency, cluster, edit, follow_background, reset_blur,
     reset_colors, set, set_blur, set_paint,
 };
-use crate::assets;
 use crate::i18n::Strings;
 use crate::theme::{
-    ACCENTS, BACKGROUNDS, Clarity, Frosting, Roundness, Sheet, Slot, Theme, accent, accent_chosen, accent_slots,
-    follow_accent, hex, no_shadows, offered, parse_hex, see_through, shadows, shadows_on, text_for, theme_accent,
+    ACCENTS, BACKGROUNDS, Clarity, Frosting, Roundness, Sheet, Slot, Theme, ThemeEdits, accent, accent_chosen,
+    accent_slots, blur_changed, follow_accent, hex, no_shadows, offered, parse_hex, see_through, shadow_slots, shadows,
+    shadows_on, text_for, theme_accent,
 };
-use crate::ui::{Choice, icon_button, preset, toggle};
-use gpui::{AnyElement, App, SharedString, Window, prelude::*};
+use crate::ui::{Choice, preset, toggle};
+use gpui::{AnyElement, App, ElementId, SharedString, Window, prelude::*};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +77,11 @@ fn choices<T: Copy>(
         .collect()
 }
 
+fn reset_accent(sheet: &Sheet, edits: &mut ThemeEdits) {
+    edits.reset_all(&sheet.id, &accent_slots());
+    edits.apply(sheet, &follow_accent(sheet));
+}
+
 impl ThemeEditor {
     pub(super) fn color_rows(
         &self,
@@ -89,15 +94,8 @@ impl ThemeEditor {
         let text = Slot::Palette(TEXT.into());
         let color = sheet.color(&text).unwrap_or_default();
         let matched = sheet.color(&Slot::Palette(BACKGROUND.into())).map(text_for).map(hex);
-        let reset = (sheet.edited(&text) && matched != Some(hex(color))).then(|| {
-            icon_button("reset-text", assets::RESET, theme)
-                .mx_0()
-                .on_click(self.listener(|this, _, cx| {
-                    this.close_picker(cx);
-                    edit(cx, follow_background);
-                }))
-                .into_any_element()
-        });
+        let chosen = sheet.edited(&text) && matched != Some(hex(color));
+        let reset = self.reset_when(chosen, "reset-text", theme, |cx| edit(cx, follow_background));
         let text = cluster([reset, Some(self.color_control(Paint::Text, color, theme, window, cx))]);
         vec![
             setting_row(
@@ -136,6 +134,11 @@ impl ThemeEditor {
             window,
         );
         let blur = self.blur_menu(sheet, theme, strings, window);
+        let blur_reset = self.reset_when(blur_changed(sheet), "reset-blur", theme, reset_blur);
+        let shadow_slots = shadow_slots();
+        let shadow_reset = self.reset_when(sheet.edited_any(&shadow_slots), "reset-shadows", theme, move |cx| {
+            edit(cx, |sheet, edits| edits.reset_all(&sheet.id, &shadow_slots))
+        });
         let lit = shadows_on(sheet);
         let shadow = toggle("theme-shadows", lit, theme).on_click(move |_, _, cx| {
             edit(
@@ -149,11 +152,15 @@ impl ThemeEditor {
             setting_row(strings.font, vec![strings.font_hint.into()], vec![self.font_menu(sheet, theme, window)]),
             setting_row(strings.rounding, vec![strings.rounding_hint.into()], vec![rounding]),
             setting_row(strings.transparency, vec![strings.transparency_hint.into()], vec![clarity]),
-            setting_row(strings.window_blur, vec![strings.window_blur_hint.into()], vec![blur]),
+            setting_row(
+                strings.window_blur,
+                vec![strings.window_blur_hint.into()],
+                vec![cluster([blur_reset, Some(blur)])],
+            ),
             setting_row(
                 strings.window_shadows,
                 vec![strings.window_shadows_hint.into()],
-                vec![shadow.into_any_element()],
+                vec![cluster([shadow_reset, Some(shadow.into_any_element())])],
             ),
         ]
     }
@@ -168,7 +175,12 @@ impl ThemeEditor {
     ) -> AnyElement {
         let current = pick(sheet, &slots, levels, look);
         let picker = self.picker(menu, choices(current, levels, label, strings), current, theme);
-        self.dropdown(
+        let reset =
+            self.reset_when(sheet.edited_any(&slots), ElementId::Name(format!("reset-{menu:?}").into()), theme, {
+                let slots = slots.clone();
+                move |cx| edit(cx, |sheet, edits| edits.reset_all(&sheet.id, &slots))
+            });
+        let levels = self.dropdown(
             menu,
             picker,
             move |choice, cx| {
@@ -183,8 +195,8 @@ impl ThemeEditor {
             },
             theme,
             window,
-        )
-        .into_any_element()
+        );
+        cluster([reset, Some(levels.into_any_element())])
     }
 
     fn blur_menu(&self, sheet: &Sheet, theme: &Theme, strings: &Strings, window: &Window) -> AnyElement {
@@ -216,12 +228,9 @@ impl ThemeEditor {
             .iter()
             .map(|(index, _)| *index)
             .find(|index| ACCENTS.get(*index).is_some_and(|color| sheet.wears(&accent(color))));
-        let own = preset("accent-theme", theme_accent(sheet), !chosen_by_hand, theme).on_click(|_, _, cx| {
-            edit(cx, |sheet, edits| {
-                edits.reset_all(&sheet.id, &accent_slots());
-                edits.apply(sheet, &follow_accent(sheet));
-            })
-        });
+        let own = preset("accent-theme", theme_accent(sheet), !chosen_by_hand, theme)
+            .on_click(|_, _, cx| edit(cx, reset_accent));
+        let reset = self.reset_when(chosen_by_hand, "reset-accent", theme, |cx| edit(cx, reset_accent));
         let samples = presets.into_iter().map(|(index, color)| {
             preset(("accent", index), parse_hex(color), chosen_by_hand && chosen == Some(index), theme)
                 .on_click(move |_, _, cx| edit(cx, |sheet, edits| edits.apply(sheet, &accent(color))))
@@ -231,7 +240,7 @@ impl ThemeEditor {
         let current = sheet.color(&Slot::Palette(ACCENT.into()));
         let trigger = preset("accent-custom", current.filter(|_| custom), custom, theme);
         let custom = self.color_control_with(Paint::Accent, trigger, theme, window, cx);
-        cluster(std::iter::once(Some(own.into_any_element())).chain(samples.map(Some)).chain([Some(custom)]))
+        cluster([reset, Some(own.into_any_element())].into_iter().chain(samples.map(Some)).chain([Some(custom)]))
     }
 
     fn backgrounds(&self, sheet: &Sheet, theme: &Theme, window: &Window, cx: &App) -> AnyElement {
@@ -246,6 +255,7 @@ impl ThemeEditor {
             .filter(|_| edited);
         let own = preset("background-theme", sheet.original_color(&slot), !edited, theme)
             .on_click(|_, _, cx| edit(cx, reset_colors));
+        let reset = self.reset_when(edited, "reset-background", theme, |cx| edit(cx, reset_colors));
         let samples = presets.into_iter().map(|(index, color)| {
             preset(("background", index), parse_hex(color), chosen == Some(index), theme)
                 .on_click(move |_, _, cx| set_paint(Paint::Background, color.to_owned(), cx))
@@ -254,7 +264,7 @@ impl ThemeEditor {
         let custom = edited && chosen.is_none();
         let trigger = preset("background-custom", sheet.color(&slot).filter(|_| custom), custom, theme);
         let custom = self.color_control_with(Paint::Background, trigger, theme, window, cx);
-        cluster(std::iter::once(Some(own.into_any_element())).chain(samples.map(Some)).chain([Some(custom)]))
+        cluster([reset, Some(own.into_any_element())].into_iter().chain(samples.map(Some)).chain([Some(custom)]))
     }
 
     pub(super) fn font_menu(&self, sheet: &Sheet, theme: &Theme, window: &Window) -> AnyElement {

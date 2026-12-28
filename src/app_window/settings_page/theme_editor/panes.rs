@@ -168,7 +168,8 @@ impl ThemeEditor {
         } else {
             disabled_toggle(ElementId::Name(format!("blur-{pane:?}").into()), theme).into_any_element()
         };
-        let controls = cluster([self.reset_icon(&blur, sheet, theme), Some(control)]);
+        let controls =
+            cluster([self.reset_icon(&blur, sheet, theme).filter(|_| translucent(sheet, pane)), Some(control)]);
         rows.push(field_row_with(strings.blur.into(), vec![controls]));
 
         rows.extend(self.shadow_rows(pane, sheet, theme, language, window, cx));

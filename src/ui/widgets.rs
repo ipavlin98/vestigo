@@ -455,6 +455,10 @@ pub(crate) fn icon_toggle(id: impl Into<ElementId>, path: &'static str, on: bool
         )
 }
 
+pub(crate) fn reset_button(id: impl Into<ElementId>, theme: &Theme) -> Stateful<Div> {
+    icon_button(id, assets::RESET, theme).mx_0()
+}
+
 pub(crate) fn idle_icon_button(id: impl Into<ElementId>, path: &'static str, theme: &Theme) -> Stateful<Div> {
     let margin = (ICON_BUTTON - GLYPH) / 2.0;
     div()

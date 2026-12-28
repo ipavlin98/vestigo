@@ -2,7 +2,7 @@ use super::SettingsPage;
 use super::form::{Field, Slot};
 use super::{Block, Folding, Heading, Menu, Row, change, fold_row, section, setting, setting_row};
 use crate::i18n::Strings;
-use crate::settings::{Opening, Repeat, Settings, Suggestions};
+use crate::settings::{Opening, Preference, Repeat, Settings, Suggestions};
 use crate::theme::{Theme, rem};
 use crate::ui::{CTRL, Choice, HINT_GAP, Key, button, hint_keys, shortcut_field, toggle};
 use gpui::{Context, Div, Stateful, Window, div, prelude::*};
@@ -72,7 +72,7 @@ impl SettingsPage {
         let flag = |id: &'static str, on: bool, flip: fn(&mut Settings)| {
             toggle(id, on, theme).on_click(move |_, _, cx| change(cx, flip))
         };
-        let source = |id: &'static str, label, hint, pick: fn(&mut Suggestions) -> &mut bool| {
+        let source = |id: &'static str, preference, label, hint, pick: fn(&mut Suggestions) -> &mut bool| {
             let on = *pick(&mut settings.suggestions.clone());
             let control = toggle(id, on, theme).on_click(move |_, _, cx| {
                 change(cx, |settings| {
@@ -80,59 +80,109 @@ impl SettingsPage {
                     *flag = !*flag;
                 })
             });
-            setting(label, hint, control)
+            self.resets(setting(label, hint, control), preference, theme, cx)
         };
         let hidden = settings.suggestions.hidden.len();
         let reset = button("hidden", strings.reset, hidden > 0, theme, |_, _, cx| {
             change(cx, |settings| settings.suggestions.hidden.clear())
         });
-        let excluded = self
-            .field(Field::ExcludedTypes, theme, window, cx)
-            .map(|control| setting(strings.excluded_types, strings.excluded_types_hint, control));
+        let excluded = self.field(Field::ExcludedTypes, theme, window, cx).map(|control| {
+            self.resets(
+                setting(strings.excluded_types, strings.excluded_types_hint, control),
+                Preference::ExcludedTypes,
+                theme,
+                cx,
+            )
+        });
         let mut suggestions = vec![
-            source("history", strings.suggest_history, strings.suggest_history_hint, |sources| &mut sources.history),
-            source("windows-recent", strings.suggest_windows, strings.suggest_windows_hint, |sources| {
-                &mut sources.windows_recent
-            }),
-            source("downloads", strings.suggest_downloads, strings.suggest_downloads_hint, |sources| {
-                &mut sources.downloads
-            }),
-            source("desktop", strings.suggest_desktop, strings.suggest_desktop_hint, |sources| &mut sources.desktop),
+            source(
+                "history",
+                Preference::SuggestHistory,
+                strings.suggest_history,
+                strings.suggest_history_hint,
+                |sources| &mut sources.history,
+            ),
+            source(
+                "windows-recent",
+                Preference::SuggestWindows,
+                strings.suggest_windows,
+                strings.suggest_windows_hint,
+                |sources| &mut sources.windows_recent,
+            ),
+            source(
+                "downloads",
+                Preference::SuggestDownloads,
+                strings.suggest_downloads,
+                strings.suggest_downloads_hint,
+                |sources| &mut sources.downloads,
+            ),
+            source(
+                "desktop",
+                Preference::SuggestDesktop,
+                strings.suggest_desktop,
+                strings.suggest_desktop_hint,
+                |sources| &mut sources.desktop,
+            ),
         ];
         suggestions.extend(excluded);
         suggestions.push(setting(strings.hidden_suggestions, strings.hidden_suggestions_hint, reset));
         let window_rows = vec![
-            setting(strings.opening, strings.opening_hint, opening),
-            setting(
-                strings.show_recent,
-                strings.show_recent_hint,
-                flag("recent", settings.recent, |settings| settings.recent = !settings.recent),
+            self.resets(setting(strings.opening, strings.opening_hint, opening), Preference::Opening, theme, cx),
+            self.resets(
+                setting(
+                    strings.show_recent,
+                    strings.show_recent_hint,
+                    flag("recent", settings.recent, |settings| settings.recent = !settings.recent),
+                ),
+                Preference::Recent,
+                theme,
+                cx,
             ),
-            setting(
-                strings.idle_status,
-                strings.idle_status_hint,
-                flag("idle-status", settings.idle_status, |settings| settings.idle_status = !settings.idle_status),
+            self.resets(
+                setting(
+                    strings.idle_status,
+                    strings.idle_status_hint,
+                    flag("idle-status", settings.idle_status, |settings| settings.idle_status = !settings.idle_status),
+                ),
+                Preference::IdleStatus,
+                theme,
+                cx,
             ),
-            setting(
-                strings.hide_extensions,
-                strings.hide_extensions_hint,
-                flag("extensions", settings.hide_shortcut_extensions, |settings| {
-                    settings.hide_shortcut_extensions = !settings.hide_shortcut_extensions
-                }),
+            self.resets(
+                setting(
+                    strings.hide_extensions,
+                    strings.hide_extensions_hint,
+                    flag("extensions", settings.hide_shortcut_extensions, |settings| {
+                        settings.hide_shortcut_extensions = !settings.hide_shortcut_extensions
+                    }),
+                ),
+                Preference::HideExtensions,
+                theme,
+                cx,
             ),
-            setting(
-                strings.small_icons,
-                strings.small_icons_hint,
-                flag("small-icons", settings.replace_small_icons, |settings| {
-                    settings.replace_small_icons = !settings.replace_small_icons
-                }),
+            self.resets(
+                setting(
+                    strings.small_icons,
+                    strings.small_icons_hint,
+                    flag("small-icons", settings.replace_small_icons, |settings| {
+                        settings.replace_small_icons = !settings.replace_small_icons
+                    }),
+                ),
+                Preference::SmallIcons,
+                theme,
+                cx,
             ),
-            setting(
-                strings.web_suggestions,
-                strings.web_suggestions_hint,
-                flag("web-suggestions", settings.web_suggestions, |settings| {
-                    settings.web_suggestions = !settings.web_suggestions
-                }),
+            self.resets(
+                setting(
+                    strings.web_suggestions,
+                    strings.web_suggestions_hint,
+                    flag("web-suggestions", settings.web_suggestions, |settings| {
+                        settings.web_suggestions = !settings.web_suggestions
+                    }),
+                ),
+                Preference::WebSuggestions,
+                theme,
+                cx,
             ),
         ];
         vec![section(Heading::Plain, window_rows), section(Heading::Title(strings.suggestion_sources), suggestions)]
@@ -163,16 +213,29 @@ impl SettingsPage {
             window,
             cx,
         );
-        let recorder = |slot: Slot, label, hint| setting(label, hint, self.recorder(slot, strings, theme, window, cx));
+        let recorder = |slot: Slot, preference, label, hint| {
+            let row = setting(label, hint, self.recorder(slot, strings, theme, window, cx));
+            if self.form.recording == Some(slot) { row } else { self.resets(row, preference, theme, cx) }
+        };
         vec![section(
             Heading::Note(strings.shortcut_hint),
             vec![
-                setting(strings.double_ctrl, strings.double_ctrl_hint, double_ctrl),
-                recorder(Slot::Search, strings.hotkey_search, strings.hotkey_search_hint),
-                recorder(Slot::Window, strings.hotkey_window, strings.hotkey_window_hint),
-                recorder(Slot::Menu, strings.hotkey_menu, strings.hotkey_menu_hint),
-                setting(strings.repeat, strings.repeat_hint, repeat),
-                setting(strings.fullscreen, strings.fullscreen_hint, fullscreen),
+                self.resets(
+                    setting(strings.double_ctrl, strings.double_ctrl_hint, double_ctrl),
+                    Preference::DoubleCtrl,
+                    theme,
+                    cx,
+                ),
+                recorder(Slot::Search, Preference::SearchHotkey, strings.hotkey_search, strings.hotkey_search_hint),
+                recorder(Slot::Window, Preference::WindowHotkey, strings.hotkey_window, strings.hotkey_window_hint),
+                recorder(Slot::Menu, Preference::MenuHotkey, strings.hotkey_menu, strings.hotkey_menu_hint),
+                self.resets(setting(strings.repeat, strings.repeat_hint, repeat), Preference::Repeat, theme, cx),
+                self.resets(
+                    setting(strings.fullscreen, strings.fullscreen_hint, fullscreen),
+                    Preference::Fullscreen,
+                    theme,
+                    cx,
+                ),
                 self.window_keys(strings, theme, window, cx),
             ],
         )]

@@ -454,7 +454,15 @@ impl ThemeEditor {
         }
     }
 
-    fn reset_theme(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn changed(&self, cx: &App) -> bool {
+        current_sheet(cx).is_some_and(|sheet| sheet.has_edits())
+    }
+
+    pub(super) fn resetting(&self) -> bool {
+        self.resetting.is_some()
+    }
+
+    pub(super) fn reset_theme(&mut self, cx: &mut Context<Self>) {
         if !confirmed(self, |this| &mut this.resetting, cx) {
             return;
         }
@@ -493,6 +501,7 @@ impl ThemeEditor {
                                 settings.theme = ThemeChoice::System;
                             }
                             settings.theme_edits.clear(&id);
+                            settings.cleared_by_blur.remove(&id);
                         });
                     }
                     Err(error) => log::warn!("Couldn't delete the theme {id}: {error:#}"),
@@ -543,6 +552,7 @@ impl ThemeEditor {
                         change(cx, |settings| {
                             settings.theme = ThemeChoice::Named(id);
                             settings.theme_edits.clear(&original);
+                            settings.cleared_by_blur.remove(&original);
                         });
                         this.name.update(cx, |input, cx| input.set_text("", cx));
                         Saved::Done(name)

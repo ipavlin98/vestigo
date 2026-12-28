@@ -192,6 +192,10 @@ pub(crate) fn choose_blur(sheet: &Sheet, edits: &mut ThemeEdits, frosting: Frost
     true
 }
 
+pub(crate) fn blur_changed(sheet: &Sheet) -> bool {
+    Pane::ALL.into_iter().any(|pane| sheet.edited(&Slot::Blur(pane)) && translucent(sheet, pane))
+}
+
 pub(crate) fn restore_blur(sheet: &Sheet, edits: &mut ThemeEdits, cleared_by_blur: bool) {
     edits.reset_all(&sheet.id, &Frosting::slots());
     if cleared_by_blur && sheet.wears(&Clarity::Light.look()) {
@@ -201,6 +205,10 @@ pub(crate) fn restore_blur(sheet: &Sheet, edits: &mut ThemeEdits, cleared_by_blu
 
 pub(crate) fn shadows_on(sheet: &Sheet) -> bool {
     Pane::ALL.into_iter().any(|pane| !sheet.shadow(pane).is_empty())
+}
+
+pub(crate) fn shadow_slots() -> [Slot; 4] {
+    Pane::ALL.map(Slot::Shadow)
 }
 
 pub(crate) fn no_shadows() -> Look {

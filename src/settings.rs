@@ -1,6 +1,7 @@
 mod activity;
 mod lists;
 mod options;
+mod preferences;
 mod shortcut;
 mod tools;
 mod usage;
@@ -10,6 +11,7 @@ pub(crate) use lists::{List, after_move, after_removal};
 pub(crate) use options::{
     Api, Favorite, Hotkeys, IndexOptions, Menu, MenuTool, Opener, Opening, Repeat, Rewalk, Suggestions,
 };
+pub(crate) use preferences::{Preference, Shipped};
 pub(crate) use shortcut::Shortcut;
 pub(crate) use tools::{
     ActionSpec, BuiltinAction, BuiltinCommand, CommandSpec, Program, Scope, Uninstaller, WebSearch,

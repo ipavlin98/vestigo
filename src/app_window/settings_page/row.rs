@@ -1,5 +1,5 @@
 use super::find::{Needle, Spot};
-use super::theme_editor::Unfold;
+use super::theme_editor::{Unfold, cluster};
 use super::{FIELD_PADDING, FIELD_ROW, FOLD_END, ROW, ROW_GAP, ROW_PADDING, SECTION_TITLE, Section, column};
 use crate::assets;
 use crate::theme::{Theme, rem};
@@ -95,6 +95,19 @@ impl Row {
 
     pub(super) fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    pub(super) fn reset(mut self, reset: Option<AnyElement>) -> Self {
+        let Some(reset) = reset else { return self };
+        match &mut self.body {
+            Body::Setting(controls) | Body::Field(controls) => {
+                let shown = std::mem::take(controls);
+                controls.push(cluster(std::iter::once(reset).chain(shown).map(Some)));
+            }
+            Body::Fold(folding) => folding.controls.insert(0, reset),
+            Body::Plain(_) => {}
+        }
         self
     }
 

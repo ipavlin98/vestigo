@@ -7,7 +7,7 @@ use super::{
 };
 use crate::i18n::Strings;
 use crate::search::Filter;
-use crate::settings::{Favorite, MenuTool, Settings, WebSearch};
+use crate::settings::{Favorite, MenuTool, Preference, Settings, Shipped, WebSearch};
 use crate::theme::{Theme, rem};
 use crate::ui::{self, Choice, DETAIL_LINE, DETAIL_SIZE, button, toggle};
 use gpui::{App, Context, Div, ElementId, PathPromptOptions, SharedString, Stateful, Window, div, prelude::*};
@@ -132,14 +132,19 @@ impl SettingsPage {
                 }
                 rows
             };
-            rows.push(self.list_item(
-                item,
-                (filter_label(filter, strings), filter_hint(filter)),
-                Some(switch),
-                editor,
+            let texts = (filter_label(filter, strings), filter_hint(filter));
+            let reset = self.reset_when(
+                filter.altered(),
+                ("restore-filter", position),
+                move |settings| {
+                    if let Some(filter) = settings.filters.get_mut(position) {
+                        filter.restore();
+                    }
+                },
                 theme,
                 cx,
-            ));
+            );
+            rows.push(self.list_item(item, texts, Some(switch), editor, theme, cx).reset(reset));
         }
         rows.push(self.add_row(
             "add-filter",
@@ -227,12 +232,14 @@ impl SettingsPage {
         cx: &Context<Self>,
     ) -> Vec<Block> {
         let settings = cx.global::<Settings>();
-        let mouse = |id: &'static str, on: bool, label, hint, flip: fn(&mut Settings)| {
-            setting(label, hint, toggle(id, on, theme).on_click(move |_, _, cx| change(cx, flip)))
+        let mouse = |id: &'static str, preference, on: bool, label, hint, flip: fn(&mut Settings)| {
+            let row = setting(label, hint, toggle(id, on, theme).on_click(move |_, _, cx| change(cx, flip)));
+            self.resets(row, preference, theme, cx)
         };
         let triggers = vec![
             mouse(
                 "double-click",
+                Preference::DoubleClick,
                 settings.menu.double_click,
                 strings.double_click,
                 strings.double_click_hint,
@@ -240,6 +247,7 @@ impl SettingsPage {
             ),
             mouse(
                 "middle-click",
+                Preference::MiddleClick,
                 settings.menu.middle_click,
                 strings.middle_click,
                 strings.middle_click_hint,
