@@ -1,4 +1,5 @@
 mod chord;
+mod fullscreen;
 mod hooks;
 mod mouse;
 mod spot;
@@ -10,6 +11,7 @@ use super::shell::{Picks, class_name, class_name_in, class_name_is, find_descend
 use super::{Event, Host, HostKind, Hotkey, SearchEvent, Watching, read_motion, send, tray, window};
 use anyhow::{Context, Result};
 use chord::{Chord, Chords};
+pub(super) use fullscreen::fullscreen;
 use hooks::HostEvents;
 use parking_lot::Mutex;
 use std::cell::RefCell;
@@ -17,8 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use tap::CtrlTap;
 use trail::Trail;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentProcessId, THREAD_PRIORITY_HIGHEST};
@@ -32,11 +33,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, CallNextHookEx, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
     EVENT_SYSTEM_MINIMIZESTART, FindWindowW, GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetMessageW,
-    GetParent, GetShellWindow, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK, IsWindowVisible,
-    KBDLLHOOKSTRUCT, KillTimer, LLKHF_INJECTED, MSG, MSGFLT_ALLOW, OBJID_WINDOW, PostMessageW, PostQuitMessage,
-    RegisterClassW, RegisterWindowMessageW, SPI_SETCLIENTAREAANIMATION, SendMessageW, SetTimer, TranslateMessage,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    GetParent, GetShellWindow, GetWindowThreadProcessId, HC_ACTION, HHOOK, IsWindowVisible, KBDLLHOOKSTRUCT, KillTimer,
+    LLKHF_INJECTED, MSG, MSGFLT_ALLOW, OBJID_WINDOW, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SPI_SETCLIENTAREAANIMATION, SendMessageW, SetTimer, TranslateMessage, WM_APP, WM_CLOSE,
+    WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -555,23 +556,6 @@ fn classify(hwnd: HWND, class: &str, config: &Watching) -> Option<(HostKind, Opt
         "#32770" if triggers.dialogs => dialog_picks(hwnd).map(|picks| (HostKind::Dialog, Some(picks))),
         _ => None,
     }
-}
-
-pub(super) fn fullscreen(hwnd: HWND) -> bool {
-    if hwnd.is_invalid() || class_name_in(hwnd, &SHELL_CLASSES) {
-        return false;
-    }
-    let mut rect = RECT::default();
-    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    unsafe {
-        if GetWindowRect(hwnd, &mut rect).is_err()
-            || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool()
-        {
-            return false;
-        }
-    }
-    let screen = info.rcMonitor;
-    rect.left <= screen.left && rect.top <= screen.top && rect.right >= screen.right && rect.bottom >= screen.bottom
 }
 
 fn process_name(hwnd: HWND) -> Option<String> {
