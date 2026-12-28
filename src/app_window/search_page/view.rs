@@ -184,7 +184,7 @@ impl SearchPage {
             };
             cells.push(cell.on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx))).into_any_element());
             if let Some(&next) = visible.peek() {
-                cells.push(measures.handle(column, next, preview, colors.arrow).into_any_element());
+                cells.push(measures.handle(column, next, preview, colors.arrow, cx).into_any_element());
             }
         }
         div()

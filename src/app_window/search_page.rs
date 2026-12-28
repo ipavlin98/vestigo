@@ -39,7 +39,7 @@ pub(super) struct SearchPage {
     results: ResultList,
     details: DetailMap,
     sort: Option<Sort>,
-    resizing: Option<resize::ResizedColumns>,
+    resizing: Option<resize::ColumnResize>,
     menus: Menus<Menu>,
     search: Option<Task<()>>,
     arrival: Arrival,

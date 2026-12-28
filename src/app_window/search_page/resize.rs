@@ -18,22 +18,15 @@ const WEIGHT_SCALE: f32 = 10_000.;
 #[derive(Default)]
 pub(super) struct ColumnMeasures(Rc<Cell<[Pixels; 4]>>);
 
-#[derive(Clone, Copy)]
-struct Start {
-    widths: [Pixels; 4],
-    x: Pixels,
-}
+pub(super) struct ColumnDivider;
 
 pub(super) struct ColumnResize {
     left: Column,
     right: Column,
     preview: bool,
-    start: Rc<Cell<Option<Start>>>,
-}
-
-pub(super) struct ResizedColumns {
-    preview: bool,
-    weights: [u16; 4],
+    original: [Pixels; 4],
+    origin: Pixels,
+    weights: Option<[u16; 4]>,
 }
 
 impl ColumnMeasures {
@@ -55,9 +48,14 @@ impl ColumnMeasures {
         .size_full()
     }
 
-    pub(super) fn handle(&self, left: Column, right: Column, preview: bool, accent: Hsla) -> impl IntoElement {
-        let start = Rc::new(Cell::new(None));
-        let resize = ColumnResize { left, right, preview, start: start.clone() };
+    pub(super) fn handle(
+        &self,
+        left: Column,
+        right: Column,
+        preview: bool,
+        accent: Hsla,
+        cx: &Context<SearchPage>,
+    ) -> impl IntoElement {
         let measures = self.0.clone();
         div()
             .id(("column-divider", left as usize))
@@ -79,18 +77,31 @@ impl ColumnMeasures {
                     .group_hover("column-divider", |style| style.opacity(1.))
                     .child(divider(Edge::Left, accent)),
             )
-            .on_mouse_down(MouseButton::Left, move |event, _, _| {
-                start.set(Some(Start { widths: measures.get(), x: event.position.x }));
-            })
-            .on_drag(resize, |_, _, _, cx| cx.new(|_| EmptyView))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |page, event: &gpui::MouseDownEvent, _, _| {
+                    // GPUI redraws after mouse-down and may recreate this divider before drag starts.
+                    page.resizing = Some(ColumnResize {
+                        left,
+                        right,
+                        preview,
+                        original: measures.get(),
+                        origin: event.position.x,
+                        weights: None,
+                    });
+                }),
+            )
+            .on_drag(ColumnDivider, |_, _, _, cx| cx.new(|_| EmptyView))
     }
 }
 
 impl SearchPage {
     pub(super) fn column_weights(&self, cx: &App) -> Option<[u16; 4]> {
         let preview = Self::shows_preview(cx);
-        if let Some(resizing) = self.resizing.as_ref().filter(|resize| resize.preview == preview) {
-            return Some(resizing.weights);
+        if let Some(weights) =
+            self.resizing.as_ref().filter(|resize| resize.preview == preview).and_then(|resize| resize.weights)
+        {
+            return Some(weights);
         }
         let widths = cx.global::<Settings>().column_widths;
         let weights = if preview { widths.preview } else { widths.regular };
@@ -104,29 +115,28 @@ impl SearchPage {
 
     pub(super) fn resize_columns(
         &mut self,
-        event: &DragMoveEvent<ColumnResize>,
+        event: &DragMoveEvent<ColumnDivider>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let resize = event.drag(cx);
-        let Some(start) = resize.start.get() else { return };
-        if resize.preview != Self::shows_preview(cx) {
+        let Some(resize) = self.resizing.as_mut().filter(|resize| resize.preview == Self::shows_preview(cx)) else {
             return;
-        }
-        let delta = event.event.position.x - start.x;
-        let minimum = pixels(MIN_COLUMN, window);
-        if let Some(weights) = adjusted(start.widths, resize.left, resize.right, delta, minimum) {
-            self.resizing = Some(ResizedColumns { preview: resize.preview, weights });
+        };
+        let delta = event.event.position.x - resize.origin;
+        let weights = adjusted(resize.original, resize.left, resize.right, delta, pixels(MIN_COLUMN, window));
+        if weights != resize.weights {
+            resize.weights = weights;
             cx.notify();
         }
     }
 
     pub(super) fn save_column_widths(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(resize) = self.resizing.take() else { return };
+        let Some(weights) = resize.weights else { return };
         change(cx, |settings| {
             let widths = &mut settings.column_widths;
             let slot = if resize.preview { &mut widths.preview } else { &mut widths.regular };
-            *slot = Some(resize.weights);
+            *slot = Some(weights);
         });
         cx.notify();
     }
