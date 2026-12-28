@@ -1,5 +1,6 @@
 mod actions;
 mod navigation;
+mod resize;
 mod table;
 mod view;
 
@@ -38,6 +39,8 @@ pub(super) struct SearchPage {
     results: ResultList,
     details: DetailMap,
     sort: Option<Sort>,
+    resizing: Option<resize::ColumnResize>,
+    dividers_shown: bool,
     menus: Menus<Menu>,
     search: Option<Task<()>>,
     arrival: Arrival,
@@ -71,6 +74,8 @@ impl SearchPage {
             results: ResultList::new(ratio),
             details: DetailMap::default(),
             sort: None,
+            resizing: None,
+            dividers_shown: false,
             menus: Menus::default(),
             search: None,
             arrival: Arrival::Fresh,
@@ -277,7 +282,7 @@ impl SearchPage {
     }
 
     fn point_at(&mut self, position: usize, at: Point<Pixels>, origin: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.results.point_at(position, at, origin) {
+        if !cx.has_active_drag() && self.results.point_at(position, at, origin) {
             self.sync_preview(cx);
             cx.notify();
         }

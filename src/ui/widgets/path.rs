@@ -102,7 +102,7 @@ pub(crate) fn path_crumbs(
     with_tip(div().h(rem(line)).line_height(rem(line)).child(crumbs).id(id), tip, clipped)
 }
 
-fn shape(text: &str, color: Hsla, window: &Window) -> ShapedLine {
+pub(super) fn shape(text: &str, color: Hsla, window: &Window) -> ShapedLine {
     let style = window.text_style();
     let font_size = style.font_size.to_pixels(window.rem_size());
     let text = SharedString::from(text.to_owned());

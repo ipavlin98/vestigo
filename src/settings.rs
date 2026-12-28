@@ -155,7 +155,7 @@ fn adopt(legacy: &Path, current: &Path, keep: &[&str]) -> Result<bool> {
     Ok(true)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     pub(crate) theme: ThemeChoice,
@@ -184,6 +184,7 @@ pub(crate) struct Settings {
     pub(crate) api: Api,
     pub(crate) disabled_apps: Vec<String>,
     pub(crate) preview: Preview,
+    pub(crate) columns: ColumnWidths,
     pub(crate) marks: BTreeMap<char, String>,
     pub(crate) check_updates: bool,
 }
@@ -217,6 +218,7 @@ impl Default for Settings {
             api: Api::default(),
             disabled_apps: Vec::new(),
             preview: Preview::default(),
+            columns: ColumnWidths::default(),
             marks: BTreeMap::new(),
             check_updates: true,
         }
@@ -262,6 +264,13 @@ impl Settings {
             updates: self.check_updates != before.check_updates,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ColumnWidths {
+    pub(crate) regular: Option<[f32; 4]>,
+    pub(crate) preview: Option<[f32; 4]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
