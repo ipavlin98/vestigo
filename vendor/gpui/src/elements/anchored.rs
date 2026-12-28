@@ -3,8 +3,14 @@ use smallvec::SmallVec;
 use crate::{
     Anchor, AnyElement, App, Axis, Bounds, Display, Edges, Element, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, Position, Size, Style,
-    Window, point, px,
+    Window, px,
+    util::round_to_device_pixel,
 };
+
+/// How far an element laid out at `placed` moves to land on `desired`, on the device pixel nearest to it.
+pub fn anchored_offset(desired: Point<Pixels>, placed: Point<Pixels>, scale_factor: f32) -> Point<Pixels> {
+    desired.map(|length| px(round_to_device_pixel(length.0, scale_factor) / scale_factor)) - placed
+}
 
 /// The state that the anchored element element uses to track its children.
 pub struct AnchoredState {
@@ -204,8 +210,7 @@ impl Element for Anchored {
             desired.origin.y = limits.origin.y + edges.top;
         }
 
-        let offset = desired.origin - bounds.origin;
-        let offset = point(offset.x.round(), offset.y.round());
+        let offset = anchored_offset(desired.origin, bounds.origin, window.scale_factor());
 
         window.with_element_offset(offset, |window| {
             for child in &mut self.children {
