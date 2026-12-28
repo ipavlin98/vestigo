@@ -47,6 +47,10 @@ impl Tip {
         Self { text: text.into(), area: None, anchor: None, start: Start::Anchor, fit: Fit::Anchor, side: Side::Below }
     }
 
+    pub(crate) fn named(text: impl Into<SharedString>) -> Self {
+        Self { fit: Fit::Text, ..Self::new(text) }
+    }
+
     pub(crate) fn inside(self, area: Bounds<Pixels>) -> Self {
         Self { area: Some(area), ..self }
     }
@@ -74,7 +78,7 @@ impl Tip {
             .iter()
             .map(|keystroke| Shortcut::parse(&keystroke.inner().unparse()).map(|shortcut| shortcut.to_string()))
             .collect();
-        Some(Self { fit: Fit::Text, ..Self::new(keys?.join(" ")) })
+        Some(Self::named(keys?.join(" ")))
     }
 }
 

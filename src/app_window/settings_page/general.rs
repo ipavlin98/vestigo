@@ -8,10 +8,10 @@ use crate::i18n::{Language, LanguageChoice, Strings};
 use crate::index::{Focus, Status};
 use crate::platform::{self, Event};
 use crate::search::Query;
-use crate::settings::{self, Activity, History, Settings, Triggers, Zoom};
+use crate::settings::{self, Activity, History, Preference, Settings, Triggers, Zoom};
 use crate::theme::rem;
 use crate::theme::{Appearance, Catalog, Entry, Origin, Theme, ThemeChoice};
-use crate::ui::{self, Choice, Command, button, toggle};
+use crate::ui::{self, Choice, Command, button, reset_button, toggle};
 use crate::update::{Trouble, Updates};
 use gpui::{AnyElement, AppContext, BorrowAppContext, Context, Hsla, Rgba, SharedString, Window, div, prelude::*};
 
@@ -52,6 +52,11 @@ impl SettingsPage {
                 set_autostart(!on, cx);
             }
         });
+        let autostart_reset = (autostart == Some(true)).then(|| {
+            reset_button("restore-autostart", strings.restore_default, theme)
+                .on_click(|_, _, cx| set_autostart(false, cx))
+                .into_any_element()
+        });
         let tray = toggle("tray", settings.tray, theme)
             .on_click(|_, _, cx| change(cx, |settings| settings.tray = !settings.tray));
         let clear = button("history", strings.clear, !history_empty, theme, |_, _, cx| {
@@ -72,9 +77,9 @@ impl SettingsPage {
         vec![section(
             Heading::Plain,
             vec![
-                setting_with(strings.language, Vec::new(), languages),
-                setting(strings.autostart, strings.autostart_hint, autostart_toggle),
-                setting(strings.tray, strings.tray_hint, tray),
+                self.resets(setting_with(strings.language, Vec::new(), languages), Preference::Language, theme, cx),
+                setting(strings.autostart, strings.autostart_hint, autostart_toggle).reset(autostart_reset),
+                self.resets(setting(strings.tray, strings.tray_hint, tray), Preference::Tray, theme, cx),
                 setting(strings.history, strings.history_hint, clear),
                 setting(strings.position, strings.position_hint, reset),
                 setting(strings.reset_settings, strings.reset_settings_hint, everything),
@@ -172,7 +177,18 @@ impl SettingsPage {
             )
             .into_any_element()
         });
-        let themes = cluster([delete, Some(themes.into_any_element())]);
+        let reset = editor.changed(cx).then(|| {
+            let restore = cx.listener(|this, _, _, cx| {
+                this.close_menus(cx);
+                this.theme_editor.update(cx, |editor, cx| editor.reset_theme(cx));
+            });
+            if editor.resetting() {
+                button("theme-restore", strings.reset_confirm, true, theme, restore).into_any_element()
+            } else {
+                reset_button("theme-restore", strings.as_in_theme, theme).on_click(restore).into_any_element()
+            }
+        });
+        let themes = cluster([delete, reset, Some(themes.into_any_element())]);
         let theme_outcome = editor.delete_failed().then(|| SharedString::from(strings.theme_delete_failed));
         let zooms = Zoom::ALL.map(|zoom| Choice {
             value: zoom,
@@ -200,7 +216,7 @@ impl SettingsPage {
         let rows = vec![
             setting_with(strings.theme, theme_outcome.into_iter().collect(), themes),
             setting_with(strings.themes_folder, theme_hints, open_themes),
-            setting(strings.zoom, strings.zoom_hint, zooms),
+            self.resets(setting(strings.zoom, strings.zoom_hint, zooms), Preference::Zoom, theme, cx),
         ];
         std::iter::once(section(Heading::Plain, rows)).chain(editing).collect()
     }
@@ -214,7 +230,7 @@ impl SettingsPage {
     ) -> Vec<Block> {
         let strings = language.strings();
         let settings = cx.global::<Settings>();
-        let trigger = |id: &'static str, label, hint, pick: fn(&mut Triggers) -> &mut bool| {
+        let trigger = |id: &'static str, preference, label, hint, pick: fn(&mut Triggers) -> &mut bool| {
             let mut triggers = settings.triggers;
             let on = *pick(&mut triggers);
             let control = toggle(id, on, theme).on_click(move |_, _, cx| {
@@ -223,7 +239,7 @@ impl SettingsPage {
                     *flag = !*flag;
                 })
             });
-            setting(label, hint, control)
+            self.resets(setting(label, hint, control), preference, theme, cx)
         };
         let open_dialogs = toggle("open-dialogs", settings.suggestions.open_dialogs, theme).on_click(|_, _, cx| {
             change(cx, |settings| settings.suggestions.open_dialogs = !settings.suggestions.open_dialogs)
@@ -233,31 +249,54 @@ impl SettingsPage {
         let api = toggle("api", settings.api.enabled, theme)
             .on_click(|_, _, cx| change(cx, |settings| settings.api.enabled = !settings.api.enabled));
         let api_hint = language.api_hint(settings.api.port);
-        let field = |field: Field, hint: &'static str| -> Option<Row> {
+        let field = |field: Field, preference, hint: &'static str| -> Option<Row> {
             let control = self.field(field, theme, window, cx)?;
-            Some(setting(field.label(strings), hint, control))
+            Some(self.resets(setting(field.label(strings), hint, control), preference, theme, cx))
         };
         let programs = [
-            field(Field::DisabledApps, strings.disabled_apps_hint),
-            field(Field::OpenerPath, strings.opener_hint),
-            field(Field::OpenerArguments, strings.opener_arguments_hint),
+            field(Field::DisabledApps, Preference::DisabledApps, strings.disabled_apps_hint),
+            field(Field::OpenerPath, Preference::OpenerPath, strings.opener_hint),
+            field(Field::OpenerArguments, Preference::OpenerArguments, strings.opener_arguments_hint),
         ];
-        let port = field(Field::ApiPort, strings.api_port_hint);
+        let port = field(Field::ApiPort, Preference::ApiPort, strings.api_port_hint);
         vec![
             section(
                 Heading::Plain,
                 vec![
-                    trigger("explorer", strings.explorer, strings.explorer_hint, |triggers| &mut triggers.explorer),
-                    trigger("desktop", strings.desktop, strings.desktop_hint, |triggers| &mut triggers.desktop),
-                    trigger("dialogs", strings.dialogs, strings.dialogs_hint, |triggers| &mut triggers.dialogs),
-                    setting(strings.open_dialog_suggestions, strings.open_dialog_suggestions_hint, open_dialogs),
-                    setting(strings.path_crumbs, strings.path_crumbs_hint, crumbs),
+                    trigger("explorer", Preference::Explorer, strings.explorer, strings.explorer_hint, |triggers| {
+                        &mut triggers.explorer
+                    }),
+                    trigger("desktop", Preference::Desktop, strings.desktop, strings.desktop_hint, |triggers| {
+                        &mut triggers.desktop
+                    }),
+                    trigger("dialogs", Preference::Dialogs, strings.dialogs, strings.dialogs_hint, |triggers| {
+                        &mut triggers.dialogs
+                    }),
+                    self.resets(
+                        setting(strings.open_dialog_suggestions, strings.open_dialog_suggestions_hint, open_dialogs),
+                        Preference::OpenDialogs,
+                        theme,
+                        cx,
+                    ),
+                    self.resets(
+                        setting(strings.path_crumbs, strings.path_crumbs_hint, crumbs),
+                        Preference::PathCrumbs,
+                        theme,
+                        cx,
+                    ),
                 ],
             ),
             section(Heading::Title(strings.section_system), programs.into_iter().flatten().collect()),
             section(
                 Heading::Title(strings.automation),
-                std::iter::once(setting_with(strings.api, vec![api_hint.into()], api)).chain(port).collect(),
+                std::iter::once(self.resets(
+                    setting_with(strings.api, vec![api_hint.into()], api),
+                    Preference::Api,
+                    theme,
+                    cx,
+                ))
+                .chain(port)
+                .collect(),
             ),
         ]
     }
@@ -288,7 +327,12 @@ impl SettingsPage {
                 vec![
                     setting_with(strings.version, Vec::new(), value(version)),
                     updates(cx.global::<Updates>(), theme, language),
-                    setting(strings.auto_updates, strings.auto_updates_hint, check_updates),
+                    self.resets(
+                        setting(strings.auto_updates, strings.auto_updates_hint, check_updates),
+                        Preference::CheckUpdates,
+                        theme,
+                        cx,
+                    ),
                     setting_with(strings.indexed, Vec::new(), value(language.items(status.entries).into())),
                     setting_with(strings.search_speed, vec![speed.into()], measure),
                     setting(strings.opens_per_day, strings.opens_per_day_hint, value(average.into())),

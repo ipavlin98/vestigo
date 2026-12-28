@@ -4,7 +4,7 @@ use super::{Block, Heading, Menu, PathStatus, Row, change, confirmed, path_rows,
 use crate::i18n::{Language, Strings};
 use crate::index::{ContentEstimate, ContentStatus, FolderStatus, Index, Status, Unread};
 use crate::platform;
-use crate::settings::{IndexOptions, Rewalk, Settings};
+use crate::settings::{IndexOptions, Preference, Rewalk, Settings};
 use crate::theme::Theme;
 use crate::ui::{Choice, button, toggle};
 use gpui::{App, AppContext, BorrowAppContext, Context, ElementId, SharedString, Window, prelude::*};
@@ -74,7 +74,10 @@ impl SettingsPage {
                     }
                 })
             });
+            let id = ("restore-drive", letter as usize);
+            let index = move |settings: &mut Settings| settings.index.skipped_drives.retain(|&known| known != letter);
             super::setting_with(format!("{letter}:"), vec![SharedString::from(hint)], control)
+                .reset(self.reset_when(!on, id, index, theme, cx))
         });
         let hidden_low = toggle("hidden-low", settings.index.hidden_low, theme)
             .on_click(|_, _, cx| change(cx, |settings| settings.index.hidden_low = !settings.index.hidden_low));
@@ -123,8 +126,18 @@ impl SettingsPage {
         sections.push(section(
             Heading::Title(strings.section_system),
             vec![
-                setting(strings.hidden_low, strings.hidden_low_hint, hidden_low),
-                setting(strings.windows_usage, strings.windows_usage_hint, windows_usage),
+                self.resets(
+                    setting(strings.hidden_low, strings.hidden_low_hint, hidden_low),
+                    Preference::HiddenLow,
+                    theme,
+                    cx,
+                ),
+                self.resets(
+                    setting(strings.windows_usage, strings.windows_usage_hint, windows_usage),
+                    Preference::WindowsUsage,
+                    theme,
+                    cx,
+                ),
                 setting(strings.rebuild_index, strings.rebuild_hint, rebuild),
             ],
         ));
@@ -287,7 +300,7 @@ impl SettingsPage {
             window,
             cx,
         );
-        setting(strings.rewalk, strings.rewalk_hint, rewalk)
+        self.resets(setting(strings.rewalk, strings.rewalk_hint, rewalk), Preference::Rewalk, theme, cx)
     }
 
     fn pick_folder_into(&mut self, list: fn(&mut IndexOptions) -> &mut Vec<String>, cx: &mut Context<Self>) {

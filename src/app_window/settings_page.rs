@@ -21,11 +21,12 @@ use crate::assets;
 use crate::i18n::{Language, Strings};
 use crate::index::{Index, Status};
 use crate::input::{Changed, TextInput};
-use crate::settings::Settings;
+use crate::settings::{Preference, Settings};
 use crate::theme::{Theme, rem};
 use crate::ui::{
     self, Choice, Confirm, DETAIL_LINE, DETAIL_SIZE, Dismiss, Edge, GUTTER, INSET, NAME_LINE, Picker, SelectNext,
-    SelectPrevious, Tip, divider, edge_fades, edge_scroll, glide, icon_button, path_label, scroll_to_child,
+    SelectPrevious, Tip, divider, edge_fades, edge_scroll, glide, icon_button, path_label, reset_button,
+    scroll_to_child,
 };
 use crate::update::Updates;
 use diagnose::Diagnostics;
@@ -273,6 +274,33 @@ impl SettingsPage {
         self.land(section, cx);
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    fn resets(&self, row: Row, preference: Preference, theme: &Theme, cx: &Context<Self>) -> Row {
+        let changed = !cx.global::<Settings>().is_default(preference);
+        let id = ("restore", preference as usize);
+        row.reset(self.reset_when(changed, id, move |settings| settings.restore(preference), theme, cx))
+    }
+
+    fn reset_when(
+        &self,
+        changed: bool,
+        id: impl Into<ElementId>,
+        restore: impl Fn(&mut Settings) + 'static,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        changed.then(|| {
+            let tip = cx.global::<Language>().strings().restore_default;
+            reset_button(id, tip, theme)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_menus(cx);
+                    this.stop_recording(cx);
+                    change(cx, &restore);
+                    this.rebuild_fields(cx);
+                }))
+                .into_any_element()
+        })
     }
 
     fn close_menus(&mut self, cx: &mut Context<Self>) {

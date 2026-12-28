@@ -447,6 +447,7 @@ fn resetting_blur_returns_the_theme_and_keeps_transparency_chosen_by_hand() {
     let catalog = load(&[]);
     let mut edits = ThemeEdits::default();
     choose_blur(&sheet(&catalog, "dark", &edits), &mut edits, Frosting::Medium, false);
+    assert!(blur_changed(&sheet(&catalog, "dark", &edits)));
     let mut own = edits.clone();
     restore_blur(&sheet(&catalog, "dark", &own), &mut own, false);
     let windows = edited(&catalog, "dark", &own).windows;

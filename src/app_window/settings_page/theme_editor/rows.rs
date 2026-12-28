@@ -3,11 +3,10 @@ use super::super::{Block, Folding, Folds, Heading, Row, field_row_with, fold_row
 use super::ThemeEditor;
 use super::{Fold, Menu, Paint, RADIUS, Role, Saved, TOGGLE_RADIUS, Unfold, ZOOMS, cluster, current_sheet, dial, edit};
 use super::{paint_color, paint_value, percent, role_label, set, set_paint, with_changes};
-use crate::assets;
 use crate::i18n::{Language, Strings, word};
 use crate::theme::{GROUPS, RADII, Sheet, Slot, Theme, hex_alpha, number};
 use crate::ui::{
-    CONTROL_WIDTH, Choice, ColorButton, PICKER_INNER, Picked, button, color_button, icon_button, swatch, text_field,
+    CONTROL_WIDTH, Choice, ColorButton, PICKER_INNER, Picked, button, color_button, reset_button, swatch, text_field,
 };
 use gpui::{
     AnyElement, App, Div, ElementId, Focusable, Hsla, MouseDownEvent, SharedString, Stateful, Window, prelude::*,
@@ -115,7 +114,7 @@ impl ThemeEditor {
                 }
                 let hint = hint.join(" · ");
                 let controls = cluster([
-                    self.reset_icon(&slot, sheet, theme),
+                    self.reset_icon(&slot, sheet, theme, strings),
                     Some(self.color_control(Paint::Palette(index), color, theme, window, cx)),
                 ]);
                 setting_row(role_label(&name, strings), vec![hint.into()], vec![controls])
@@ -130,7 +129,7 @@ impl ThemeEditor {
                 let slot = Slot::Radius(which);
                 let write = move |value, cx: &mut App| set(Slot::Radius(which), number(value), cx);
                 let dial = dial(format!("radius-{which}"), sheet.number(&slot), scale, write, theme);
-                let controls = cluster([self.reset_icon(&slot, sheet, theme), Some(dial)]);
+                let controls = cluster([self.reset_icon(&slot, sheet, theme, strings), Some(dial)]);
                 setting_row(label, Vec::new(), vec![controls])
             },
         );
@@ -144,7 +143,7 @@ impl ThemeEditor {
             .collect();
         let zooms = self.picker(Menu::Zoom, zooms, zoom, theme);
         let zooms = self.dropdown(Menu::Zoom, zooms, |zoom, cx| set(Slot::Zoom, number(zoom), cx), theme, window);
-        let zooms = cluster([self.reset_icon(&Slot::Zoom, sheet, theme), Some(zooms.into_any_element())]);
+        let zooms = cluster([self.reset_icon(&Slot::Zoom, sheet, theme, strings), Some(zooms.into_any_element())]);
         radii
             .into_iter()
             .chain(std::iter::once(setting_row(strings.theme_zoom, vec![strings.theme_zoom_hint.into()], vec![zooms])))
@@ -174,7 +173,7 @@ impl ThemeEditor {
                     let slot = Slot::Element(spec.key, key);
                     let color = sheet.color(&slot).unwrap_or_default();
                     let controls = cluster([
-                        self.reset_icon(&slot, sheet, theme),
+                        self.reset_icon(&slot, sheet, theme, strings),
                         Some(self.color_control(paint, color, theme, window, cx)),
                         Some(self.role_menu(paint, sheet, theme, strings, window)),
                     ]);
@@ -198,14 +197,34 @@ impl ThemeEditor {
         fold_row(texts, folding)
     }
 
-    pub(super) fn reset_icon(&self, slot: &Slot, sheet: &Sheet, theme: &Theme) -> Option<AnyElement> {
-        sheet.edited(slot).then(|| {
-            let slot = slot.clone();
-            icon_button(ElementId::Name(format!("reset-{slot:?}").into()), assets::RESET, theme)
-                .mx_0()
+    pub(super) fn reset_icon(
+        &self,
+        slot: &Slot,
+        sheet: &Sheet,
+        theme: &Theme,
+        strings: &Strings,
+    ) -> Option<AnyElement> {
+        let id = ElementId::Name(format!("reset-{slot:?}").into());
+        let slots = [slot.clone()];
+        self.reset_when(sheet.edited(slot), id, strings.as_in_theme, theme, move |cx| {
+            edit(cx, |sheet, edits| edits.reset_all(&sheet.id, &slots))
+        })
+    }
+
+    pub(super) fn reset_when(
+        &self,
+        changed: bool,
+        id: impl Into<ElementId>,
+        tip: &'static str,
+        theme: &Theme,
+        restore: impl Fn(&mut App) + 'static,
+    ) -> Option<AnyElement> {
+        changed.then(|| {
+            reset_button(id, tip, theme)
                 .on_click(self.listener(move |this, _, cx| {
+                    this.close_menus(cx);
                     this.close_picker(cx);
-                    edit(cx, |sheet, edits| edits.reset(&sheet.id, &slot));
+                    restore(cx);
                 }))
                 .into_any_element()
         })

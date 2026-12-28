@@ -142,13 +142,13 @@ impl ThemeEditor {
                     set(Slot::Corners(pane), corners_value(corners), cx);
                 };
                 let dial = dial(format!("corner-{pane:?}-{position}"), value, CORNER, write, theme);
-                let reset = (position == 0).then(|| self.reset_icon(&slot, sheet, theme)).flatten();
+                let reset = (position == 0).then(|| self.reset_icon(&slot, sheet, theme, strings)).flatten();
                 rows.push(field_row_with(label.into(), vec![cluster([reset, Some(dial)])]));
             }
         } else {
             let write = move |value, cx: &mut App| set(Slot::Corners(pane), number(value), cx);
             let dial = dial(format!("corners-{pane:?}"), corners[0], CORNER, write, theme);
-            let controls = cluster([self.reset_icon(&slot, sheet, theme), Some(dial)]);
+            let controls = cluster([self.reset_icon(&slot, sheet, theme, strings), Some(dial)]);
             rows.push(field_row_with(strings.corners.into(), vec![controls]));
         }
         let split = toggle(ElementId::Name(format!("apart-{pane:?}").into()), apart, theme)
@@ -158,7 +158,7 @@ impl ThemeEditor {
         let opacity = Slot::Opacity(pane);
         let write = move |value, cx: &mut App| set(Slot::Opacity(pane), number(value), cx);
         let opacity_dial = dial(format!("opacity-{pane:?}"), sheet.number(&opacity), OPACITY, write, theme);
-        let controls = cluster([self.reset_icon(&opacity, sheet, theme), Some(opacity_dial)]);
+        let controls = cluster([self.reset_icon(&opacity, sheet, theme, strings), Some(opacity_dial)]);
         rows.push(field_row_with(strings.opacity.into(), vec![controls]));
 
         let blur = Slot::Blur(pane);
@@ -168,7 +168,10 @@ impl ThemeEditor {
         } else {
             disabled_toggle(ElementId::Name(format!("blur-{pane:?}").into()), theme).into_any_element()
         };
-        let controls = cluster([self.reset_icon(&blur, sheet, theme), Some(control)]);
+        let controls = cluster([
+            self.reset_icon(&blur, sheet, theme, strings).filter(|_| translucent(sheet, pane)),
+            Some(control),
+        ]);
         rows.push(field_row_with(strings.blur.into(), vec![controls]));
 
         rows.extend(self.shadow_rows(pane, sheet, theme, language, window, cx));
@@ -207,7 +210,7 @@ impl ThemeEditor {
                 })
             },
         );
-        let controls = cluster([self.reset_icon(&slot, sheet, theme), Some(add.into_any_element())]);
+        let controls = cluster([self.reset_icon(&slot, sheet, theme, strings), Some(add.into_any_element())]);
         let mut rows = vec![setting_row(strings.shadow, vec![language.layers(layers.len()).into()], vec![controls])];
         for (index, layer) in layers.iter().enumerate() {
             rows.extend(self.layer_rows(pane, index, layer, sheet, theme, language, window, cx));
