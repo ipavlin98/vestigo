@@ -57,7 +57,7 @@ fn pack(text: &str) -> Result<Vec<Packed>> {
 fn block_keys(scratch: &mut super::store::Scratch) -> Vec<u32> {
     let mut keys = std::mem::take(&mut scratch.keys);
     keys_of(std::str::from_utf8(scratch.folded()).unwrap_or_default(), &mut keys);
-    let exact = keys.as_slice().to_vec();
+    let exact = keys.to_vec();
     scratch.keys = keys;
     exact
 }
