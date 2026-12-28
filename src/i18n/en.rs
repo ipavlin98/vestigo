@@ -274,7 +274,6 @@ pub(super) static EN: Strings = Strings {
     reset_settings: "All settings",
     reset_settings_hint: "Restore everything as on first start, unsaved theme edits too; saved themes stay",
     reset: "Reset",
-    restore_default: "Restore default",
     double_ctrl: "Double Ctrl",
     double_ctrl_hint: "Opens search; pressed again, expands it into this window",
     menu_recent: "Recent folders",

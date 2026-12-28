@@ -95,19 +95,18 @@ impl ThemeEditor {
         let color = sheet.color(&text).unwrap_or_default();
         let matched = sheet.color(&Slot::Palette(BACKGROUND.into())).map(text_for).map(hex);
         let chosen = sheet.edited(&text) && matched != Some(hex(color));
-        let reset =
-            self.reset_when(chosen, "reset-text", strings.restore_default, theme, |cx| edit(cx, follow_background));
+        let reset = self.reset_when(chosen, "reset-text", theme, |cx| edit(cx, follow_background));
         let text = cluster([reset, Some(self.color_control(Paint::Text, color, theme, window, cx))]);
         vec![
             setting_row(
                 strings.accent_color,
                 vec![strings.accent_hint.into()],
-                vec![self.accents(sheet, theme, strings, window, cx)],
+                vec![self.accents(sheet, theme, window, cx)],
             ),
             setting_row(
                 strings.background_color,
                 vec![strings.background_hint.into()],
-                vec![self.backgrounds(sheet, theme, strings, window, cx)],
+                vec![self.backgrounds(sheet, theme, window, cx)],
             ),
             setting_row(strings.text_color, vec![strings.text_hint.into()], vec![text]),
         ]
@@ -135,12 +134,11 @@ impl ThemeEditor {
             window,
         );
         let blur = self.blur_menu(sheet, theme, strings, window);
-        let blur_reset = self.reset_when(blur_changed(sheet), "reset-blur", strings.as_in_theme, theme, reset_blur);
+        let blur_reset = self.reset_when(blur_changed(sheet), "reset-blur", theme, reset_blur);
         let shadow_slots = shadow_slots();
-        let shadow_reset =
-            self.reset_when(sheet.edited_any(&shadow_slots), "reset-shadows", strings.as_in_theme, theme, move |cx| {
-                edit(cx, |sheet, edits| edits.reset_all(&sheet.id, &shadow_slots))
-            });
+        let shadow_reset = self.reset_when(sheet.edited_any(&shadow_slots), "reset-shadows", theme, move |cx| {
+            edit(cx, |sheet, edits| edits.reset_all(&sheet.id, &shadow_slots))
+        });
         let lit = shadows_on(sheet);
         let shadow = toggle("theme-shadows", lit, theme).on_click(move |_, _, cx| {
             edit(
@@ -151,11 +149,7 @@ impl ThemeEditor {
             )
         });
         vec![
-            setting_row(
-                strings.font,
-                vec![strings.font_hint.into()],
-                vec![self.font_menu(sheet, theme, strings, window)],
-            ),
+            setting_row(strings.font, vec![strings.font_hint.into()], vec![self.font_menu(sheet, theme, window)]),
             setting_row(strings.rounding, vec![strings.rounding_hint.into()], vec![rounding]),
             setting_row(strings.transparency, vec![strings.transparency_hint.into()], vec![clarity]),
             setting_row(
@@ -181,16 +175,11 @@ impl ThemeEditor {
     ) -> AnyElement {
         let current = pick(sheet, &slots, levels, look);
         let picker = self.picker(menu, choices(current, levels, label, strings), current, theme);
-        let reset = self.reset_when(
-            sheet.edited_any(&slots),
-            ElementId::Name(format!("reset-{menu:?}").into()),
-            strings.as_in_theme,
-            theme,
-            {
+        let reset =
+            self.reset_when(sheet.edited_any(&slots), ElementId::Name(format!("reset-{menu:?}").into()), theme, {
                 let slots = slots.clone();
                 move |cx| edit(cx, |sheet, edits| edits.reset_all(&sheet.id, &slots))
-            },
-        );
+            });
         let levels = self.dropdown(
             menu,
             picker,
@@ -232,7 +221,7 @@ impl ThemeEditor {
         .into_any_element()
     }
 
-    fn accents(&self, sheet: &Sheet, theme: &Theme, strings: &Strings, window: &Window, cx: &App) -> AnyElement {
+    fn accents(&self, sheet: &Sheet, theme: &Theme, window: &Window, cx: &App) -> AnyElement {
         let chosen_by_hand = accent_chosen(sheet);
         let presets = offered(&ACCENTS, theme_accent(sheet));
         let chosen = presets
@@ -241,8 +230,7 @@ impl ThemeEditor {
             .find(|index| ACCENTS.get(*index).is_some_and(|color| sheet.wears(&accent(color))));
         let own = preset("accent-theme", theme_accent(sheet), !chosen_by_hand, theme)
             .on_click(|_, _, cx| edit(cx, reset_accent));
-        let reset =
-            self.reset_when(chosen_by_hand, "reset-accent", strings.as_in_theme, theme, |cx| edit(cx, reset_accent));
+        let reset = self.reset_when(chosen_by_hand, "reset-accent", theme, |cx| edit(cx, reset_accent));
         let samples = presets.into_iter().map(|(index, color)| {
             preset(("accent", index), parse_hex(color), chosen_by_hand && chosen == Some(index), theme)
                 .on_click(move |_, _, cx| edit(cx, |sheet, edits| edits.apply(sheet, &accent(color))))
@@ -255,7 +243,7 @@ impl ThemeEditor {
         cluster([reset, Some(own.into_any_element())].into_iter().chain(samples.map(Some)).chain([Some(custom)]))
     }
 
-    fn backgrounds(&self, sheet: &Sheet, theme: &Theme, strings: &Strings, window: &Window, cx: &App) -> AnyElement {
+    fn backgrounds(&self, sheet: &Sheet, theme: &Theme, window: &Window, cx: &App) -> AnyElement {
         let slot = Slot::Palette(BACKGROUND.into());
         let edited = sheet.edited(&slot);
         let current = sheet.color(&slot).map(hex);
@@ -267,8 +255,7 @@ impl ThemeEditor {
             .filter(|_| edited);
         let own = preset("background-theme", sheet.original_color(&slot), !edited, theme)
             .on_click(|_, _, cx| edit(cx, reset_colors));
-        let reset =
-            self.reset_when(edited, "reset-background", strings.as_in_theme, theme, |cx| edit(cx, reset_colors));
+        let reset = self.reset_when(edited, "reset-background", theme, |cx| edit(cx, reset_colors));
         let samples = presets.into_iter().map(|(index, color)| {
             preset(("background", index), parse_hex(color), chosen == Some(index), theme)
                 .on_click(move |_, _, cx| set_paint(Paint::Background, color.to_owned(), cx))
@@ -280,7 +267,7 @@ impl ThemeEditor {
         cluster([reset, Some(own.into_any_element())].into_iter().chain(samples.map(Some)).chain([Some(custom)]))
     }
 
-    pub(super) fn font_menu(&self, sheet: &Sheet, theme: &Theme, strings: &Strings, window: &Window) -> AnyElement {
+    pub(super) fn font_menu(&self, sheet: &Sheet, theme: &Theme, window: &Window) -> AnyElement {
         let font = SharedString::from(sheet.text(&Slot::Font).unwrap_or_default().to_owned());
         let fonts = &self.fonts;
         let fonts = fonts
@@ -297,6 +284,6 @@ impl ThemeEditor {
             theme,
             window,
         );
-        cluster([self.reset_icon(&Slot::Font, sheet, theme, strings), Some(fonts.into_any_element())])
+        cluster([self.reset_icon(&Slot::Font, sheet, theme), Some(fonts.into_any_element())])
     }
 }

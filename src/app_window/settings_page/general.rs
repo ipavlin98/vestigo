@@ -53,9 +53,7 @@ impl SettingsPage {
             }
         });
         let autostart_reset = (autostart == Some(true)).then(|| {
-            reset_button("restore-autostart", strings.restore_default, theme)
-                .on_click(|_, _, cx| set_autostart(false, cx))
-                .into_any_element()
+            reset_button("restore-autostart", theme).on_click(|_, _, cx| set_autostart(false, cx)).into_any_element()
         });
         let tray = toggle("tray", settings.tray, theme)
             .on_click(|_, _, cx| change(cx, |settings| settings.tray = !settings.tray));
@@ -185,7 +183,7 @@ impl SettingsPage {
             if editor.resetting() {
                 button("theme-restore", strings.reset_confirm, true, theme, restore).into_any_element()
             } else {
-                reset_button("theme-restore", strings.as_in_theme, theme).on_click(restore).into_any_element()
+                reset_button("theme-restore", theme).on_click(restore).into_any_element()
             }
         });
         let themes = cluster([delete, reset, Some(themes.into_any_element())]);

@@ -291,8 +291,7 @@ impl SettingsPage {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         changed.then(|| {
-            let tip = cx.global::<Language>().strings().restore_default;
-            reset_button(id, tip, theme)
+            reset_button(id, theme)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.close_menus(cx);
                     this.stop_recording(cx);

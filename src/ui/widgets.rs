@@ -13,7 +13,7 @@ pub(crate) use steps::stepped_label;
 
 use super::flow::Mark;
 use super::scroll::{glide, open_at};
-use super::tip::{Tip, TipAnchor, ceil_device, icon_tip, with_tip};
+use super::tip::{Tip, TipAnchor, ceil_device, with_tip};
 use super::tokens::*;
 use crate::assets;
 use crate::theme::{BASE_REM, Corners, FADE, GRID, Theme, device_pixels, fade, pixels, rem, snap};
@@ -455,8 +455,8 @@ pub(crate) fn icon_toggle(id: impl Into<ElementId>, path: &'static str, on: bool
         )
 }
 
-pub(crate) fn reset_button(id: impl Into<ElementId>, tip: &'static str, theme: &Theme) -> Stateful<Div> {
-    icon_tip(icon_button(id, assets::RESET, theme).mx_0(), Some(Tip::named(tip)))
+pub(crate) fn reset_button(id: impl Into<ElementId>, theme: &Theme) -> Stateful<Div> {
+    icon_button(id, assets::RESET, theme).mx_0()
 }
 
 pub(crate) fn idle_icon_button(id: impl Into<ElementId>, path: &'static str, theme: &Theme) -> Stateful<Div> {

@@ -274,7 +274,6 @@ pub(super) static RU: Strings = Strings {
     reset_settings: "Все настройки",
     reset_settings_hint: "Вернуть всё как при первом запуске, включая несохранённые правки тем; сохранённые темы остаются",
     reset: "Сбросить",
-    restore_default: "Вернуть по умолчанию",
     double_ctrl: "Двойной Ctrl",
     double_ctrl_hint: "Открывает поиск, повторно — разворачивает его в это окно",
     menu_recent: "Недавние папки",

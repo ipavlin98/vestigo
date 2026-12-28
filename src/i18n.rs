@@ -421,7 +421,6 @@ pub(crate) struct Strings {
     pub(crate) reset_settings: &'static str,
     pub(crate) reset_settings_hint: &'static str,
     pub(crate) reset: &'static str,
-    pub(crate) restore_default: &'static str,
     pub(crate) double_ctrl: &'static str,
     pub(crate) double_ctrl_hint: &'static str,
     pub(crate) menu_recent: &'static str,
