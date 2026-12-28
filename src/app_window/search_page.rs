@@ -1,5 +1,6 @@
 mod actions;
 mod navigation;
+mod resize;
 mod table;
 mod view;
 
@@ -38,6 +39,7 @@ pub(super) struct SearchPage {
     results: ResultList,
     details: DetailMap,
     sort: Option<Sort>,
+    resizing: Option<resize::ResizedColumns>,
     menus: Menus<Menu>,
     search: Option<Task<()>>,
     arrival: Arrival,
@@ -71,6 +73,7 @@ impl SearchPage {
             results: ResultList::new(ratio),
             details: DetailMap::default(),
             sort: None,
+            resizing: None,
             menus: Menus::default(),
             search: None,
             arrival: Arrival::Fresh,

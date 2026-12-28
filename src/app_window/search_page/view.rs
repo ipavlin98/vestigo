@@ -1,4 +1,5 @@
 use super::SearchPage;
+use super::resize::ColumnMeasures;
 use super::table::{Align, Column};
 use crate::app_window::menus::dropdown;
 use crate::app_window::settings_page::Menu;
@@ -24,7 +25,7 @@ pub(in crate::app_window) const ICON: f32 = 16.0;
 const HEADER: f32 = 32.0;
 const HEADER_TOP: f32 = 4.0;
 const ROW: f32 = 36.0;
-const COLUMN_GAP: f32 = 24.0;
+pub(super) const COLUMN_GAP: f32 = 24.0;
 const ICON_GAP: f32 = 8.0;
 const SORT_GAP: f32 = 4.0;
 const SORT_GLYPH: f32 = 12.0;
@@ -153,7 +154,12 @@ impl SearchPage {
 
     fn header(&self, theme: &Theme, strings: &Strings, cx: &Context<Self>) -> impl IntoElement {
         let colors = theme.header;
-        let cells = Self::shown_columns(cx).map(|column| {
+        let measures = ColumnMeasures::default();
+        let preview = Self::shows_preview(cx);
+        let weights = self.column_weights(cx);
+        let mut visible = Self::shown_columns(cx).peekable();
+        let mut cells = Vec::new();
+        while let Some(column) = visible.next() {
             let label = match column {
                 Column::Name => strings.column_name,
                 Column::Folder => strings.column_folder,
@@ -163,18 +169,24 @@ impl SearchPage {
             let arrow = self.sort.filter(|sort| sort.column == column).map(|sort| {
                 glyph(if sort.descending { assets::ARROW_DOWN } else { assets::ARROW_UP }, SORT_GLYPH, colors.arrow)
             });
-            let cell = column_cell(div().id(("column", column as usize)), column)
+            let cell = column_cell(div().id(("column", column as usize)), column, weights)
+                .relative()
                 .h_full()
+                .overflow_hidden()
+                .child(measures.track(column))
                 .gap(rem(SORT_GAP))
                 .cursor_pointer()
                 .block_mouse_except_scroll()
                 .hover(|style| style.text_color(colors.hover_text));
-            match column.align() {
+            let cell = match column.align() {
                 Align::Start => cell.child(label).children(arrow),
                 Align::End => cell.children(arrow).child(label),
+            };
+            cells.push(cell.on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx))).into_any_element());
+            if let Some(&next) = visible.peek() {
+                cells.push(measures.handle(column, next, preview, colors.arrow).into_any_element());
             }
-            .on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx)))
-        });
+        }
         div()
             .relative()
             .h(rem(HEADER_TOP + HEADER))
@@ -184,7 +196,10 @@ impl SearchPage {
             .text_size(rem(DETAIL_SIZE))
             .line_height(rem(DETAIL_LINE))
             .text_color(colors.text)
-            .child(columns(div().h_full()).children(cells))
+            .child(columns(div().h_full()).gap_0().children(cells))
+            .on_drag_move(cx.listener(Self::resize_columns))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::save_column_widths))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::save_column_widths))
     }
 
     fn results(&self, theme: &Theme, language: Language, cx: &Context<Self>) -> AnyElement {
@@ -240,8 +255,10 @@ impl SearchPage {
         let details = self.details.get(&hit.path).copied().unwrap_or_default();
         let size = details.size.map(|size| language.size(size)).unwrap_or_default();
         let modified = details.modified.map(|stamp| language.date(stamp)).unwrap_or_default();
+        let weights = self.column_weights(cx);
         let detail = |content: String, column: Column| {
-            column_cell(div(), column)
+            column_cell(div(), column, weights)
+                .overflow_hidden()
                 .text_size(rem(DETAIL_SIZE))
                 .line_height(rem(DETAIL_LINE))
                 .text_color(colors.detail)
@@ -249,7 +266,7 @@ impl SearchPage {
         };
         let plain = cx.global::<Settings>().hide_shortcut_extensions;
         let anchor = TipAnchor::default();
-        let name = column_cell(div(), Column::Name)
+        let name = column_cell(div(), Column::Name, weights)
             .gap(rem(ICON_GAP))
             .child(self.results.icon(hit, ICON, theme, cx))
             .child(
@@ -265,7 +282,7 @@ impl SearchPage {
             )
             .when(picked, |cell| cell.child(glyph(assets::CHECK, DETAIL_LINE, colors.shortcut)));
         let folder = hit.folder().to_owned();
-        let folder = column_cell(div(), Column::Folder).child(
+        let folder = column_cell(div(), Column::Folder, weights).child(
             path_label(
                 "folder",
                 SharedString::from(folder.clone()),
@@ -353,16 +370,20 @@ fn columns(row: Div) -> Div {
     row.flex().items_center().gap(rem(COLUMN_GAP)).px(rem(INDENT))
 }
 
-fn column_cell<E: Styled>(cell: E, column: Column) -> E {
+fn column_cell<E: Styled>(cell: E, column: Column, weights: Option<[u16; 4]>) -> E {
     let share = |mut cell: E, share: f32| {
         cell.style().flex_grow = Some(share);
         cell.flex_basis(rem(0.)).flex_shrink(1.).min_w_0()
     };
-    let cell = match column {
-        Column::Name => share(cell, NAME_SHARE),
-        Column::Folder => share(cell, FOLDER_SHARE),
-        Column::Size => cell.flex_none().w(rem(SIZE_COLUMN)),
-        Column::Modified => cell.flex_none().w(rem(MODIFIED_COLUMN)),
+    let cell = if let Some(weight) = weights.and_then(|weights| weights.get(column as usize).copied()) {
+        share(cell, f32::from(weight))
+    } else {
+        match column {
+            Column::Name => share(cell, NAME_SHARE),
+            Column::Folder => share(cell, FOLDER_SHARE),
+            Column::Size => cell.flex_none().w(rem(SIZE_COLUMN)),
+            Column::Modified => cell.flex_none().w(rem(MODIFIED_COLUMN)),
+        }
     };
     let cell = cell.flex().items_center();
     match column.align() {

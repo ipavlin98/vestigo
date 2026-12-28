@@ -125,7 +125,7 @@ can get its own shortcut, and you can add your own programs to the list.<br><br>
 <img src="docs/media/window.webp" alt="The search bar growing into the Vestigo window" width="100%">
 
 When the bar gets too small, it grows into a full window: kinds with live counts on the side, a date filter, sortable
-columns and a preview pane.<br><br>
+columns and a preview pane. Drag the divider between column headers to resize the results columns.<br><br>
 
 </td>
 </tr>
