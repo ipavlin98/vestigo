@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn every_element_of_a_theme_has_a_name_in_every_language() {
-        for language in [Language::English, Language::Russian] {
+        for language in [Language::English, Language::Russian, Language::SimplifiedChinese] {
             let strings = language.strings();
             for role in ROLES {
                 assert!(word(strings.theme_roles, role).is_some(), "{language:?}: role {role}");

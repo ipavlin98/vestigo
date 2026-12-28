@@ -82,6 +82,8 @@ const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
 const DRIVE_RAMDISK: u32 = 6;
 const LANG_RUSSIAN: u16 = 0x19;
+const LANG_ZH_CN: u16 = 0x0804;
+const LANG_ZH_SG: u16 = 0x1004;
 const PRIMARY_LANGUAGE_MASK: u16 = 0x3ff;
 const MUTEX_NAME: &str = "Local\\Vestigo.instance";
 const PREVIOUS_EXIT_WAIT: Duration = Duration::from_secs(30);
@@ -317,7 +319,11 @@ pub(crate) fn relaunch_elevated(arguments: &str) -> bool {
 
 pub(crate) fn system_language() -> Language {
     let language = unsafe { GetUserDefaultUILanguage() };
-    if language & PRIMARY_LANGUAGE_MASK == LANG_RUSSIAN { Language::Russian } else { Language::English }
+    match language {
+        LANG_ZH_CN | LANG_ZH_SG => Language::SimplifiedChinese,
+        id if id & PRIMARY_LANGUAGE_MASK == LANG_RUSSIAN => Language::Russian,
+        _ => Language::English,
+    }
 }
 
 pub(crate) fn fixed_drives(journal: bool) -> Vec<Drive> {

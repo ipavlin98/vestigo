@@ -276,7 +276,7 @@ impl Handover {
         match self {
             Self::Setup(file) => {
                 let language = match language {
-                    Language::English => "en",
+                    Language::English | Language::SimplifiedChinese => "en",
                     Language::Russian => "ru",
                 };
                 let program = Program {

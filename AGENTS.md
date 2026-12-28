@@ -44,7 +44,7 @@ GitHub: [ipavlin98/vestigo](https://github.com/ipavlin98/vestigo). `main` is pro
 - Releases (`.github/workflows/release.yml`): when a push to `main` changes the version in `Cargo.toml`, the workflow builds x64, x86 and ARM64, packs one installer and one portable zip for x64 + x86 and a pair for ARM64 (`packaging/vestigo.iss`, Inno Setup), and publishes the GitHub release `v<version>` with that version's changelog section. It can also be started by hand for the current version.
 - Targets: x64, x86 and ARM64 Windows 10/11. Keep Win32 pointer-sized values portable (`as _`, never `as isize` math on values that are 32 bits wide on x86; no 64-bit packing into `LPARAM`), and never take a reference to a field of a Win32 struct: several are packed on x86, copy the field to a local first. The C runtime is linked statically (`.cargo/config.toml`), so the exe needs no Visual C++ redistributable; keep it.
 - Docs, kept in sync with behavior: `README.md` (English) and `README.ru.md` (Russian), short and to the point: main features, keys, query syntax, rights, build. A user-visible change that one of these describes → update both.
-- Language: code, identifiers, logs, commit messages and this file are English. User-facing strings live only in `src/i18n` (`Strings` in `i18n.rs`, values in `i18n/en.rs` and `i18n/ru.rs`). Cyrillic in tests is test data (non-ASCII names, case folding); keep it.
+- Language: code, identifiers, logs, commit messages and this file are English. User-facing strings live only in `src/i18n` (`Strings` in `i18n.rs`, values in `i18n/en.rs`, `i18n/ru.rs` and `i18n/zh_cn.rs`). Cyrillic in tests is test data (non-ASCII names, case folding); keep it.
 
 ## Architecture and code rules
 Standing requirements for all new code. Feature works but breaks rules = not done. Rule in the way → propose architecture change first, no workarounds.
@@ -204,7 +204,7 @@ Hunt bugs: empty/blank queries; Cyrillic and other non-ASCII names (case folding
 By change kind:
 - **Index/search/cache/history logic**: test in the module's `tests.rs` (`index/tests.rs`, `search/tests.rs`). Build volumes with `Builder`/`Volume::insert`, search through `Index`. Extend an existing covering test instead of duplicating.
 - **Watch-thread logic**: keep decisions in pure functions/structs (`CtrlTap`) and test those; the Win32 glue stays thin.
-- **New UI strings**: the field in `Strings` (`src/i18n.rs`), values in both `i18n/en.rs` and `i18n/ru.rs`.
+- **New UI strings**: the field in `Strings` (`src/i18n.rs`), values in `i18n/en.rs`, `i18n/ru.rs` and `i18n/zh_cn.rs`.
 - **Win32 integration** (hooks, Explorer/dialog navigation, placement, tray, icons): no automated test exists; name it as untested in the report and describe how the user can check it.
 - **No test**: styling without new behavior; behavior-preserving refactors.
 
