@@ -97,8 +97,7 @@ pub(crate) fn app_window_revealed() -> bool {
     reveal::current().revealed()
 }
 
-/// Shows the overlay over `area` with its first frame painted. Its blur goes right under the
-/// search window in place of the window's own.
+/// Shows the overlay over `area` with its first frame painted.
 pub(crate) fn begin_transition(area: Area, frost: Option<Frost>) -> bool {
     let Some(hwnd) = WINDOW.get() else { return false };
     let rect = RECT { left: area.left, top: area.top, right: area.right, bottom: area.bottom };
