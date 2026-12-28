@@ -2,7 +2,7 @@ use super::super::{Folds, Row, field_row_with, setting_row};
 use super::ThemeEditor;
 use super::{Fold, Paint, SHADOW, Scale, Unfold, cluster, current_sheet, dial, edit, set, with_changes};
 use crate::i18n::{Language, Strings};
-use crate::theme::{CORNERS, Layer, Pane, Sheet, Slot, Theme, number, translucent};
+use crate::theme::{BLUR_MOST, CORNERS, Layer, Pane, Sheet, Slot, Theme, number, translucent};
 use crate::ui::{button, disabled_toggle, toggle};
 use gpui::{App, Context, ElementId, SharedString, Window, prelude::*};
 use serde_json::{Map, Value};
@@ -12,6 +12,7 @@ const CORNER: Scale = Scale { start: 0.0, end: 24.0, step: 1.0, percent: false }
 const OPACITY: Scale = Scale { start: 0.3, end: 1.0, step: 0.01, percent: true };
 const OFFSET: Scale = Scale { start: -32.0, end: 32.0, step: 1.0, percent: false };
 const BLUR: Scale = Scale { start: 0.0, end: 64.0, step: 1.0, percent: false };
+const WINDOW_BLUR: Scale = Scale { start: 0.0, end: BLUR_MOST, step: 1.0, percent: false };
 const NEW_LAYER_OPACITY: f64 = 0.2;
 const NEW_LAYER_Y: f64 = 4.0;
 const NEW_LAYER_BLUR: f64 = 16.0;
@@ -156,19 +157,19 @@ impl ThemeEditor {
 
         let opacity = Slot::Opacity(pane);
         let write = move |value, cx: &mut App| set(Slot::Opacity(pane), number(value), cx);
-        let dial = dial(format!("opacity-{pane:?}"), sheet.number(&opacity), OPACITY, write, theme);
-        let controls = cluster([self.reset_icon(&opacity, sheet, theme), Some(dial)]);
+        let opacity_dial = dial(format!("opacity-{pane:?}"), sheet.number(&opacity), OPACITY, write, theme);
+        let controls = cluster([self.reset_icon(&opacity, sheet, theme), Some(opacity_dial)]);
         rows.push(field_row_with(strings.opacity.into(), vec![controls]));
 
         let blur = Slot::Blur(pane);
-        let on = sheet.flag(&blur);
-        let id = ElementId::Name(format!("blur-{pane:?}").into());
-        let switch = if translucent(sheet, pane) {
-            toggle(id, on, theme).on_click(move |_, _, cx| set(Slot::Blur(pane), Value::Bool(!on), cx))
+        let control = if translucent(sheet, pane) {
+            let write = move |value, cx: &mut App| set(Slot::Blur(pane), number(value), cx);
+            dial(format!("blur-{pane:?}"), sheet.blur(pane), WINDOW_BLUR, write, theme)
         } else {
-            disabled_toggle(id, theme)
+            disabled_toggle(ElementId::Name(format!("blur-{pane:?}").into()), theme).into_any_element()
         };
-        let controls = cluster([self.reset_icon(&blur, sheet, theme), Some(switch.into_any_element())]);
+        let controls =
+            cluster([self.reset_icon(&blur, sheet, theme).filter(|_| translucent(sheet, pane)), Some(control)]);
         rows.push(field_row_with(strings.blur.into(), vec![controls]));
 
         rows.extend(self.shadow_rows(pane, sheet, theme, language, window, cx));

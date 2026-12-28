@@ -430,6 +430,80 @@ fn a_place_with_words_searches_its_whole_subtree_only() {
 }
 
 #[test]
+fn folders_with_spaces_list_contents_and_search_inside() {
+    let mut volume = Volume::new('C');
+    let games = volume.insert(ROOT, "Games", true);
+    let totk = volume.insert(games, "The Legend of Zelda TOTK", true);
+    let profile = volume.insert(totk, "profile", true);
+    let save = volume.insert(profile, "save", true);
+    let nested = volume.insert(save, "nested", true);
+    volume.insert(save, "slot_01.sav", false);
+    volume.insert(save, "slot_02.sav", false);
+    volume.insert(nested, "slot_01_bak.sav", false);
+    volume.insert(totk, "readme.txt", false);
+    let users = volume.insert(ROOT, "Users", true);
+    let igor = volume.insert(users, "Igor", true);
+    let onedrive = volume.insert(igor, "OneDrive - Personal", true);
+    let docs = volume.insert(onedrive, "Documents", true);
+    volume.insert(docs, "plan.txt", false);
+    let other = volume.insert(ROOT, "Other", true);
+    let other_save = volume.insert(other, "save", true);
+    volume.insert(other_save, "slot_01.sav", false);
+    let index = index_of(vec![volume]);
+
+    let save_dir = r"C:\Games\The Legend of Zelda TOTK\profile\save";
+    let save_contents =
+        [format!(r"{save_dir}\nested"), format!(r"{save_dir}\slot_01.sav"), format!(r"{save_dir}\slot_02.sav")];
+    assert_eq!(listing(&index, &format!(r"{save_dir}\")), (Listed::Contents, save_contents.to_vec()));
+    assert_eq!(listing(&index, &format!(r"{save_dir}\ ")), (Listed::Contents, save_contents.to_vec()));
+
+    let mut inside = search(&index, &format!(r"{save_dir}\ slot_01"));
+    inside.sort();
+    assert_eq!(inside, [format!(r"{save_dir}\nested\slot_01_bak.sav"), format!(r"{save_dir}\slot_01.sav")]);
+    assert_eq!(
+        listing(&index, &format!(r"{save_dir}\slot_01")),
+        (Listed::Matches, vec![format!(r"{save_dir}\slot_01.sav")])
+    );
+
+    let mut via_sub = search(&index, r"C:\Games\The Legend of Zelda TOTK\ save\ slot_01");
+    via_sub.sort();
+    assert_eq!(via_sub, [format!(r"{save_dir}\nested\slot_01_bak.sav"), format!(r"{save_dir}\slot_01.sav")]);
+
+    let mut anywhere = search(&index, r"save\ slot_01");
+    anywhere.sort();
+    assert_eq!(
+        anywhere,
+        [
+            format!(r"{save_dir}\nested\slot_01_bak.sav"),
+            format!(r"{save_dir}\slot_01.sav"),
+            r"C:\Other\save\slot_01.sav".to_owned(),
+        ]
+    );
+
+    assert_eq!(
+        listing(&index, r"C:\Users\Igor\OneDrive - Personal\Documents\"),
+        (Listed::Contents, vec![r"C:\Users\Igor\OneDrive - Personal\Documents\plan.txt".to_owned()])
+    );
+
+    let totk_contents = [
+        r"C:\Games\The Legend of Zelda TOTK\profile".to_owned(),
+        r"C:\Games\The Legend of Zelda TOTK\readme.txt".to_owned(),
+    ];
+    assert_eq!(listing(&index, r"C:\Games\The Legend of Zelda TOTK"), (Listed::Contents, totk_contents.to_vec()));
+    assert_eq!(
+        listing(&index, r"C:\Games\The Legend"),
+        (Listed::Matches, vec![r"C:\Games\The Legend of Zelda TOTK".to_owned()])
+    );
+    assert_eq!(listing(&index, r#""C:\Games\The Legend of Zelda TOTK""#), (Listed::Contents, totk_contents.to_vec()));
+    assert_eq!(listing(&index, r"\The Legend of Zelda TOTK\"), (Listed::Contents, totk_contents.to_vec()));
+    assert_eq!(listing(&index, r"\The Legend of Zelda TOTK"), (Listed::Contents, totk_contents.to_vec()));
+    let mut quoted_inside = search(&index, &format!(r#""{save_dir}" slot_01"#));
+    quoted_inside.sort();
+    assert_eq!(quoted_inside, [format!(r"{save_dir}\nested\slot_01_bak.sav"), format!(r"{save_dir}\slot_01.sav")]);
+    assert!(search(&index, r"\nowhere slot_01").is_empty());
+}
+
+#[test]
 fn cyrillic_names_match_case_insensitively() {
     let mut volume = Volume::new('D');
     volume.insert(ROOT, "Отчёт за Май.docx", false);

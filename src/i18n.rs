@@ -270,6 +270,17 @@ impl Language {
         }
     }
 
+    pub(crate) fn date_steps(self, stamp: Stamp) -> [String; 4] {
+        let Stamp { year, month, day, .. } = stamp;
+        let (date, month) = match self {
+            Self::English | Self::SimplifiedChinese => {
+                (format!("{year}-{month:02}-{day:02}"), format!("{year}-{month:02}"))
+            }
+            Self::Russian => (format!("{day:02}.{month:02}.{year}"), format!("{month:02}.{year}")),
+        };
+        [self.date(stamp), date, month, year.to_string()]
+    }
+
     fn count(
         self,
         count: usize,
@@ -410,6 +421,10 @@ pub(crate) struct Strings {
     pub(crate) own_setting: &'static str,
     pub(crate) window_blur: &'static str,
     pub(crate) window_blur_hint: &'static str,
+    pub(crate) blur_none: &'static str,
+    pub(crate) blur_light: &'static str,
+    pub(crate) blur_medium: &'static str,
+    pub(crate) blur_strong: &'static str,
     pub(crate) window_shadows: &'static str,
     pub(crate) window_shadows_hint: &'static str,
     pub(crate) fine_tuning: &'static str,
@@ -816,6 +831,8 @@ mod tests {
         let stamp = Stamp { year: 2026, month: 3, day: 7, hour: 9, minute: 5 };
         assert_eq!(Language::English.date(stamp), "2026-03-07 09:05");
         assert_eq!(Language::Russian.date(stamp), "07.03.2026 09:05");
+        assert_eq!(Language::English.date_steps(stamp), ["2026-03-07 09:05", "2026-03-07", "2026-03", "2026"]);
+        assert_eq!(Language::Russian.date_steps(stamp), ["07.03.2026 09:05", "07.03.2026", "03.2026", "2026"]);
     }
 
     #[test]

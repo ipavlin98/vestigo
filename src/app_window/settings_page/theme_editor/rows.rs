@@ -3,11 +3,10 @@ use super::super::{Block, Folding, Folds, Heading, Row, field_row_with, fold_row
 use super::ThemeEditor;
 use super::{Fold, Menu, Paint, RADIUS, Role, Saved, TOGGLE_RADIUS, Unfold, ZOOMS, cluster, current_sheet, dial, edit};
 use super::{paint_color, paint_value, percent, role_label, set, set_paint, with_changes};
-use crate::assets;
 use crate::i18n::{Language, Strings, word};
 use crate::theme::{GROUPS, RADII, Sheet, Slot, Theme, hex_alpha, number};
 use crate::ui::{
-    CONTROL_WIDTH, Choice, ColorButton, PICKER_INNER, Picked, button, color_button, icon_button, swatch, text_field,
+    CONTROL_WIDTH, Choice, ColorButton, PICKER_INNER, Picked, button, color_button, reset_button, swatch, text_field,
 };
 use gpui::{
     AnyElement, App, Div, ElementId, Focusable, Hsla, MouseDownEvent, SharedString, Stateful, Window, prelude::*,
@@ -199,13 +198,26 @@ impl ThemeEditor {
     }
 
     pub(super) fn reset_icon(&self, slot: &Slot, sheet: &Sheet, theme: &Theme) -> Option<AnyElement> {
-        sheet.edited(slot).then(|| {
-            let slot = slot.clone();
-            icon_button(ElementId::Name(format!("reset-{slot:?}").into()), assets::RESET, theme)
-                .mx_0()
+        let id = ElementId::Name(format!("reset-{slot:?}").into());
+        let slots = [slot.clone()];
+        self.reset_when(sheet.edited(slot), id, theme, move |cx| {
+            edit(cx, |sheet, edits| edits.reset_all(&sheet.id, &slots))
+        })
+    }
+
+    pub(super) fn reset_when(
+        &self,
+        changed: bool,
+        id: impl Into<ElementId>,
+        theme: &Theme,
+        restore: impl Fn(&mut App) + 'static,
+    ) -> Option<AnyElement> {
+        changed.then(|| {
+            reset_button(id, theme)
                 .on_click(self.listener(move |this, _, cx| {
+                    this.close_menus(cx);
                     this.close_picker(cx);
-                    edit(cx, |sheet, edits| edits.reset(&sheet.id, &slot));
+                    restore(cx);
                 }))
                 .into_any_element()
         })

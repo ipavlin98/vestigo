@@ -1,5 +1,5 @@
 use super::catalog::design;
-use super::edit::{GROUPS, Pane, Sheet, Slot, hex, number, parse_hex};
+use super::edit::{GROUPS, Pane, Sheet, Slot, ThemeEdits, hex, number, parse_hex};
 use gpui::{Hsla, Rgba};
 use serde_json::{Value, json};
 
@@ -41,6 +41,7 @@ const LINEAR_SLOPE: f32 = 12.92;
 const GAMMA_OFFSET: f32 = 0.055;
 const GAMMA_SCALE: f32 = 1.055;
 const GAMMA: f32 = 2.4;
+pub(crate) const BLUR_MOST: f64 = 64.0;
 const CONTRAST_OFFSET: f32 = 0.05;
 
 type Look = Vec<(Slot, Value)>;
@@ -135,16 +136,79 @@ pub(crate) fn translucent(sheet: &Sheet, pane: Pane) -> bool {
     sheet.number(&Slot::Opacity(pane)) < 1.0
 }
 
-pub(crate) fn blur_on(sheet: &Sheet) -> bool {
-    Pane::ALL.into_iter().any(|pane| sheet.flag(&Slot::Blur(pane)))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Frosting {
+    None,
+    Light,
+    Medium,
+    Strong,
 }
 
-pub(crate) fn blur(on: bool) -> Look {
-    Pane::ALL.map(|pane| (Slot::Blur(pane), Value::Bool(on))).to_vec()
+impl Frosting {
+    pub(crate) const ALL: [Self; 4] = [Self::None, Self::Light, Self::Medium, Self::Strong];
+
+    fn radius(self) -> f64 {
+        match self {
+            Self::None => 0.0,
+            Self::Light => 6.0,
+            Self::Medium => 14.0,
+            Self::Strong => 30.0,
+        }
+    }
+
+    pub(crate) fn look(self) -> Look {
+        Pane::ALL.map(|pane| (Slot::Blur(pane), number(self.radius()))).to_vec()
+    }
+
+    pub(crate) fn slots() -> [Slot; 4] {
+        Pane::ALL.map(Slot::Blur)
+    }
+}
+
+pub(crate) fn blur_of(value: &Value) -> Option<f64> {
+    let radius = match value {
+        Value::Bool(on) => if *on { Frosting::Light } else { Frosting::None }.radius(),
+        other => other.as_f64()?,
+    };
+    (0.0..=BLUR_MOST).contains(&radius).then_some(radius)
+}
+
+pub(crate) fn see_through(sheet: &Sheet) -> bool {
+    Pane::ALL.into_iter().any(|pane| translucent(sheet, pane))
+}
+
+pub(crate) fn choose_blur(sheet: &Sheet, edits: &mut ThemeEdits, frosting: Frosting, cleared_by_blur: bool) -> bool {
+    edits.apply(sheet, &frosting.look());
+    if frosting == Frosting::None {
+        if cleared_by_blur && sheet.wears(&Clarity::Light.look()) {
+            edits.apply(sheet, &Clarity::Solid.look());
+        }
+        return false;
+    }
+    if see_through(sheet) {
+        return cleared_by_blur;
+    }
+    edits.apply(sheet, &Clarity::Light.look());
+    true
+}
+
+pub(crate) fn blur_changed(sheet: &Sheet) -> bool {
+    Pane::ALL.into_iter().any(|pane| sheet.edited(&Slot::Blur(pane)) && translucent(sheet, pane))
+}
+
+pub(crate) fn restore_blur(sheet: &Sheet, edits: &mut ThemeEdits, cleared_by_blur: bool) {
+    edits.reset_all(&sheet.id, &Frosting::slots());
+    if cleared_by_blur && sheet.wears(&Clarity::Light.look()) {
+        edits.reset_all(&sheet.id, &Clarity::slots());
+    }
 }
 
 pub(crate) fn shadows_on(sheet: &Sheet) -> bool {
     Pane::ALL.into_iter().any(|pane| !sheet.shadow(pane).is_empty())
+}
+
+pub(crate) fn shadow_slots() -> [Slot; 4] {
+    Pane::ALL.map(Slot::Shadow)
 }
 
 pub(crate) fn no_shadows() -> Look {

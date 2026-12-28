@@ -9,6 +9,7 @@ const UNITS: [(&str, i32); 5] = [("tb", 4), ("gb", 3), ("mb", 2), ("kb", 1), ("b
 const DEFAULT_UNIT: i32 = 2;
 const RANGE: &str = "..";
 pub(super) const FULL: &str = "full";
+pub(super) const FORBIDDEN: [char; 7] = ['<', '>', ':', '"', '|', '?', '*'];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Clock {
@@ -35,32 +36,75 @@ pub(super) struct Token {
 
 pub(super) fn tokens(input: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
-    let mut chars = input.chars().peekable();
-    while let Some(&ch) = chars.peek() {
-        if ch.is_whitespace() {
-            chars.next();
-            continue;
-        }
-        let negated = ch == '-' && chars.clone().nth(1).is_some_and(|next| !next.is_whitespace());
+    let mut rest = input;
+    loop {
+        rest = rest.trim_start();
+        let Some(first) = rest.chars().next() else { break };
+        let negated = first == '-' && rest.chars().nth(1).is_some_and(|next| !next.is_whitespace());
         if negated {
-            chars.next();
+            rest = rest.get(1..).unwrap_or_default();
         }
-        if chars.peek() == Some(&'"') {
-            chars.next();
-            let text: String = chars.by_ref().take_while(|&ch| ch != '"').collect();
-            tokens.push(Token { text, negated, quoted: true });
+        if let Some(after) = rest.strip_prefix('"') {
+            let (text, tail) = after.split_once('"').unwrap_or((after, ""));
+            tokens.push(Token { text: text.to_owned(), negated, quoted: true });
+            rest = tail;
             continue;
         }
-        let mut text = String::new();
-        while let Some(ch) = chars.next_if(|ch| !ch.is_whitespace()) {
-            text.push(ch);
-            if matches!(chars.peek(), Some('"' | '-')) && operator(&text, FULL) == Some("") {
-                break;
-            }
-        }
-        tokens.push(Token { text, negated, quoted: false });
+        let len = if !negated && let Some(len) = place_len(rest) { len } else { word_len(rest) };
+        let Some((text, tail)) = rest.split_at_checked(len) else { break };
+        tokens.push(Token { text: text.to_owned(), negated, quoted: false });
+        rest = tail;
     }
     tokens
+}
+
+fn word_len(rest: &str) -> usize {
+    for (offset, ch) in rest.char_indices() {
+        if ch.is_whitespace() {
+            return offset;
+        }
+        if matches!(ch, '"' | '-') && rest.get(..offset).is_some_and(|head| operator(head, FULL) == Some("")) {
+            return offset;
+        }
+    }
+    rest.len()
+}
+
+fn place_prefix(input: &str) -> Option<usize> {
+    match input.as_bytes() {
+        [b'\\' | b'/', ..] => Some(1),
+        [b'~', b'\\' | b'/', ..] => Some(2),
+        [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic() => Some(3),
+        _ => None,
+    }
+}
+
+fn place_len(input: &str) -> Option<usize> {
+    let mut end = place_prefix(input)?;
+    loop {
+        let rest = input.get(end..)?;
+        if rest.chars().next().is_none_or(char::is_whitespace) {
+            return Some(end);
+        }
+        match next_separator(rest) {
+            Some(separator) => end += separator + 1,
+            None => return Some(end + rest.find(char::is_whitespace).unwrap_or(rest.len())),
+        }
+    }
+}
+
+fn next_separator(rest: &str) -> Option<usize> {
+    let mut previous = None;
+    for (offset, ch) in rest.char_indices() {
+        if matches!(ch, '\\' | '/') {
+            return previous.is_none_or(|ch: char| !ch.is_whitespace()).then_some(offset);
+        }
+        if FORBIDDEN.contains(&ch) {
+            return None;
+        }
+        previous = Some(ch);
+    }
+    None
 }
 
 pub(super) fn operator<'a>(text: &'a str, name: &str) -> Option<&'a str> {
@@ -248,6 +292,60 @@ mod tests {
                 ("full:слово", false, false),
             ]
         );
+    }
+
+    #[test]
+    fn folder_paths_keep_spaces_until_a_trailing_separator_or_word() {
+        let split = |input: &str| -> Vec<(String, bool, bool)> {
+            tokens(input).into_iter().map(|token| (token.text, token.negated, token.quoted)).collect()
+        };
+        assert_eq!(
+            split(r"C:\Games\The Legend of Zelda TOTK\profile\save\"),
+            [(r"C:\Games\The Legend of Zelda TOTK\profile\save\".into(), false, false)]
+        );
+        assert_eq!(
+            split(r"C:\Games\The Legend of Zelda TOTK\profile\save\ slot_01"),
+            [
+                (r"C:\Games\The Legend of Zelda TOTK\profile\save\".into(), false, false),
+                ("slot_01".into(), false, false),
+            ]
+        );
+        assert_eq!(
+            split(r"C:\Games\The Legend of Zelda TOTK\profile\save\slot_01"),
+            [(r"C:\Games\The Legend of Zelda TOTK\profile\save\slot_01".into(), false, false)]
+        );
+        assert_eq!(
+            split(r"C:\Games\The Legend of Zelda TOTK\ save\ slot_01"),
+            [
+                (r"C:\Games\The Legend of Zelda TOTK\".into(), false, false),
+                (r"save\".into(), false, false),
+                ("slot_01".into(), false, false),
+            ]
+        );
+        assert_eq!(
+            split(r"C:\Users\Igor\OneDrive - Personal\Documents\ -draft ext:pdf"),
+            [
+                (r"C:\Users\Igor\OneDrive - Personal\Documents\".into(), false, false),
+                ("draft".into(), true, false),
+                ("ext:pdf".into(), false, false),
+            ]
+        );
+        assert_eq!(split(r"save\ slot_01"), [(r"save\".into(), false, false), ("slot_01".into(), false, false)]);
+        assert_eq!(
+            split(r"\Program Files\ chrome"),
+            [(r"\Program Files\".into(), false, false), ("chrome".into(), false, false)]
+        );
+        assert_eq!(
+            split("~/My Documents/ report"),
+            [("~/My Documents/".into(), false, false), ("report".into(), false, false)]
+        );
+        assert_eq!(
+            split(r"C:\work ext:pdf foo\bar"),
+            [(r"C:\work".into(), false, false), ("ext:pdf".into(), false, false), (r"foo\bar".into(), false, false)]
+        );
+        assert_eq!(split(r"C:\work \other"), [(r"C:\work".into(), false, false), (r"\other".into(), false, false)]);
+        assert_eq!(split(r#"C:\work "a\b""#), [(r"C:\work".into(), false, false), (r"a\b".into(), false, true)]);
+        assert_eq!(split(r"C:\ foo"), [(r"C:\".into(), false, false), ("foo".into(), false, false)]);
     }
 
     #[test]

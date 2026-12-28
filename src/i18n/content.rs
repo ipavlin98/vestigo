@@ -117,7 +117,6 @@ impl Language {
     pub(crate) fn content_cache_idle(self, cache: u64) -> String {
         let cache = self.size(cache);
         match self {
-            Self::SimplifiedChinese => format!("全文搜索已关闭。缓存占用 {cache}，目前不再更新。可以删除不需要的缓存"),
             Self::English => {
                 format!(
                     "Content search is off, the cache takes {cache} and is no longer updated. Delete it if it's not needed"
@@ -126,6 +125,7 @@ impl Language {
             Self::Russian => format!(
                 "Поиск по содержимому выключен, кэш занимает {cache} и больше не обновляется. Удалите его, если он не нужен"
             ),
+            Self::SimplifiedChinese => format!("全文搜索已关闭。缓存占用 {cache}，目前不再更新。可以删除不需要的缓存"),
         }
     }
 }

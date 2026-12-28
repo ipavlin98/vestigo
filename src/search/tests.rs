@@ -361,7 +361,7 @@ fn a_place_with_words_reaches_its_whole_subtree() {
     let typed = query("\\sfs\\src main");
     let place = typed.place().expect("place");
     assert_eq!(place.path(), ["sfs", "src"]);
-    assert!(matches!(place.reach(), Reach::Subtree));
+    assert!(matches!(place.reach(), Reach::Subtree { .. }));
     assert!(!typed.needs_full_path());
     assert!(strict(&typed, "main.rs", false).is_some());
     assert!(strict(&typed, "lib.rs", false).is_none());
@@ -400,6 +400,62 @@ fn leaving_a_folder_returns_to_the_listing_it_was_entered_from() {
     assert_eq!(super::origin("\\sfs", Listed::Matches, "sfs"), "\\sfs");
     assert_eq!(super::origin("\\sfs\\src", Listed::Contents, "index"), "\\sfs\\src");
     assert_eq!(super::origin(" sublime ", Listed::Matches, "sublime"), "sublime");
+}
+
+#[test]
+fn places_keep_spaces_in_folder_names_and_quotes() {
+    let save = query(r"C:\Games\The Legend of Zelda TOTK\profile\save\");
+    let place = save.place().expect("place");
+    assert_eq!(
+        (place.anchor(), place.path()),
+        (Some("c:"), vec!["games", "the legend of zelda totk", "profile", "save"])
+    );
+    assert!(matches!(place.reach(), Reach::Contents(None)));
+
+    let inside = query(r"C:\Games\The Legend of Zelda TOTK\profile\save\ slot_01");
+    let place = inside.place().expect("place");
+    assert_eq!(place.path(), ["games", "the legend of zelda totk", "profile", "save"]);
+    assert!(matches!(place.reach(), Reach::Subtree { .. }));
+    assert!(strict(&inside, "slot_01.sav", false).is_some());
+    assert!(strict(&inside, "slot_02.sav", false).is_none());
+
+    let quoted = query(r#""C:\Program Files""#);
+    let place = quoted.place().expect("quoted drive path is a place");
+    assert_eq!((place.anchor(), place.path()), (Some("c:"), vec!["program files"]));
+    assert!(matches!(place.reach(), Reach::Contents(Some(tail)) if tail.name == "program files"));
+
+    let quoted_with_word = query(r#""C:\Program Files" chrome"#);
+    assert_eq!(quoted_with_word.place().map(Place::path), Some(vec!["program files"]));
+    assert!(strict(&quoted_with_word, "chrome.exe", false).is_some());
+
+    let content = query(r#"full:"C:\Program Files""#);
+    assert!(content.place().is_none());
+    assert_eq!(content.content().expect("content").terms(), [r"c:\program files"]);
+
+    let tilde_phrase = query(r#""~""#);
+    assert!(tilde_phrase.place().is_none());
+    assert!(strict(&tilde_phrase, "~$notes.docx", false).is_some());
+
+    assert_eq!(
+        super::up(r"C:\Games\The Legend of Zelda TOTK\profile\save\"),
+        Some((
+            r"C:\Games\The Legend of Zelda TOTK\profile\".to_owned(),
+            Some(r"C:\Games\The Legend of Zelda TOTK\profile\save".to_owned()),
+        ))
+    );
+    assert_eq!(
+        super::enter(
+            r"\The Legend of Zelda TOTK\",
+            Listed::Contents,
+            r"C:\Games\The Legend of Zelda TOTK\profile",
+            "profile",
+        ),
+        r"\The Legend of Zelda TOTK\profile\"
+    );
+    assert_eq!(
+        super::origin(r"C:\Games\The Legend of Zelda TOTK\pr", Listed::Matches, "profile"),
+        r"C:\Games\The Legend of Zelda TOTK\"
+    );
 }
 
 #[test]

@@ -1,6 +1,7 @@
 mod activity;
 mod lists;
 mod options;
+mod preferences;
 mod shortcut;
 mod tools;
 mod usage;
@@ -10,6 +11,7 @@ pub(crate) use lists::{List, after_move, after_removal};
 pub(crate) use options::{
     Api, Favorite, Hotkeys, IndexOptions, Menu, MenuTool, Opener, Opening, Repeat, Rewalk, Suggestions,
 };
+pub(crate) use preferences::{Preference, Shipped};
 pub(crate) use shortcut::Shortcut;
 pub(crate) use tools::{
     ActionSpec, BuiltinAction, BuiltinCommand, CommandSpec, Program, Scope, Uninstaller, WebSearch,
@@ -24,7 +26,7 @@ use anyhow::{Context, Result, bail};
 use gpui::Global;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -155,11 +157,12 @@ fn adopt(legacy: &Path, current: &Path, keep: &[&str]) -> Result<bool> {
     Ok(true)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     pub(crate) theme: ThemeChoice,
     pub(crate) theme_edits: ThemeEdits,
+    pub(crate) cleared_by_blur: BTreeSet<String>,
     pub(crate) zoom: Zoom,
     pub(crate) language: LanguageChoice,
     pub(crate) recent: bool,
@@ -184,6 +187,7 @@ pub(crate) struct Settings {
     pub(crate) api: Api,
     pub(crate) disabled_apps: Vec<String>,
     pub(crate) preview: Preview,
+    pub(crate) columns: ColumnWidths,
     pub(crate) marks: BTreeMap<char, String>,
     pub(crate) check_updates: bool,
 }
@@ -193,6 +197,7 @@ impl Default for Settings {
         Self {
             theme: ThemeChoice::default(),
             theme_edits: ThemeEdits::default(),
+            cleared_by_blur: BTreeSet::new(),
             zoom: Zoom::default(),
             language: LanguageChoice::default(),
             recent: true,
@@ -217,6 +222,7 @@ impl Default for Settings {
             api: Api::default(),
             disabled_apps: Vec::new(),
             preview: Preview::default(),
+            columns: ColumnWidths::default(),
             marks: BTreeMap::new(),
             check_updates: true,
         }
@@ -262,6 +268,13 @@ impl Settings {
             updates: self.check_updates != before.check_updates,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ColumnWidths {
+    pub(crate) regular: Option<[f32; 4]>,
+    pub(crate) preview: Option<[f32; 4]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

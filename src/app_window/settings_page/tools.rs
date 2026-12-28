@@ -3,7 +3,9 @@ use super::form::{Item, Slot};
 use super::lists::intro;
 use super::{Block, Heading, Menu, Row, change, field_row, section};
 use crate::i18n::Strings;
-use crate::settings::{ActionSpec, BuiltinCommand, CommandSpec, Program, Scope, Settings, Shortcut, Uninstaller};
+use crate::settings::{
+    ActionSpec, BuiltinCommand, CommandSpec, Program, Scope, Settings, Shipped, Shortcut, Uninstaller,
+};
 use crate::theme::Theme;
 use crate::ui::{Choice, action_label, command_label, toggle};
 use gpui::{Context, SharedString, Window, prelude::*};
@@ -49,6 +51,7 @@ struct Tool {
     label: SharedString,
     hint: SharedString,
     enabled: bool,
+    altered: bool,
     scope: Scope,
     custom: bool,
     program: Program,
@@ -64,6 +67,7 @@ impl SettingsPage {
             label: action_label(action, strings),
             hint: hint(action.shortcut.as_ref(), None, action.scope, None, strings),
             enabled: action.enabled,
+            altered: action.altered(),
             scope: action.scope,
             custom: action.builtin.is_none(),
             program: action.program.clone(),
@@ -97,6 +101,7 @@ impl SettingsPage {
                 label: command_label(command, strings),
                 hint: hint(command.shortcut.as_ref(), Some(&command.keyword), command.scope, warning, strings),
                 enabled: command.enabled,
+                altered: command.altered(),
                 scope: command.scope,
                 custom: command.builtin.is_none(),
                 program: command.program.clone(),
@@ -139,7 +144,21 @@ impl SettingsPage {
         } else {
             Vec::new()
         };
-        self.list_item(item, (tool.label, tool.hint), Some(switch), editor, theme, cx)
+        let restore = match kind {
+            Kind::Action => "restore-action",
+            Kind::Command => "restore-command",
+        };
+        let reset = self.reset_when(
+            tool.altered,
+            (restore, position),
+            move |settings| match kind {
+                Kind::Action => settings.actions.get_mut(position).into_iter().for_each(Shipped::restore),
+                Kind::Command => settings.commands.get_mut(position).into_iter().for_each(Shipped::restore),
+            },
+            theme,
+            cx,
+        );
+        self.list_item(item, (tool.label, tool.hint), Some(switch), editor, theme, cx).reset(reset)
     }
 
     fn tool_editor(

@@ -1,4 +1,5 @@
 use super::SearchPage;
+use super::resize::{ColumnMeasures, ColumnWidths};
 use super::table::{Align, Column};
 use crate::app_window::menus::dropdown;
 use crate::app_window::settings_page::Menu;
@@ -9,11 +10,11 @@ use crate::index::{Hit, Status};
 use crate::search::Period;
 use crate::settings::Settings;
 use crate::theme::{Theme, rem};
-use crate::ui::{Browser, Look, Mark, Under};
+use crate::ui::{Browser, Look, Mark, Under, cap_shift};
 use crate::ui::{
     Choice, DETAIL_LINE, DETAIL_SIZE, Edge, GUTTER, INDENT, INSET, Listing, NAME_LINE, PREVIEW_WIDTH, Surface, Tip,
-    TipAnchor, TogglePreview, divider, faded, glyph, highlighted_name, icon_tip, icon_toggle, note_click, path_label,
-    result_hints,
+    TipAnchor, TogglePreview, divider, faded, faded_label, glyph, highlighted_name, icon_tip, icon_toggle, note_click,
+    path_label, result_hints, stepped_label,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Render,
@@ -24,10 +25,10 @@ pub(in crate::app_window) const ICON: f32 = 16.0;
 const HEADER: f32 = 32.0;
 const HEADER_TOP: f32 = 4.0;
 const ROW: f32 = 36.0;
-const COLUMN_GAP: f32 = 24.0;
+pub(super) const COLUMN_GAP: f32 = 24.0;
 const ICON_GAP: f32 = 8.0;
-const SORT_GAP: f32 = 4.0;
-const SORT_GLYPH: f32 = 12.0;
+pub(super) const SORT_GAP: f32 = 4.0;
+pub(super) const SORT_GLYPH: f32 = 12.0;
 const NAME_SHARE: f32 = 2.0;
 const FOLDER_SHARE: f32 = 3.0;
 const SIZE_COLUMN: f32 = 80.0;
@@ -95,7 +96,7 @@ impl SearchPage {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(self.header(theme, language.strings(), cx))
+                            .child(self.header(theme, language.strings(), window, cx))
                             .child(self.results(theme, language, cx)),
                     )
                     .when(shows_preview, |page| {
@@ -151,30 +152,43 @@ impl SearchPage {
         dropdown(page, |this: &mut Self| &mut this.menus, Menu::Date, picker, apply, theme, window)
     }
 
-    fn header(&self, theme: &Theme, strings: &Strings, cx: &Context<Self>) -> impl IntoElement {
+    fn header(&self, theme: &Theme, strings: &Strings, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let colors = theme.header;
-        let cells = Self::shown_columns(cx).map(|column| {
-            let label = match column {
-                Column::Name => strings.column_name,
-                Column::Folder => strings.column_folder,
-                Column::Size => strings.column_size,
-                Column::Modified => strings.column_modified,
-            };
+        let drop = -cap_shift(DETAIL_SIZE, theme, window);
+        let measures = ColumnMeasures::default();
+        let preview = Self::shows_preview(cx);
+        let widths = self.column_widths(window, cx);
+        let mut visible = Self::shown_columns(cx).peekable();
+        let opacity = if self.dividers_shown { 1. } else { 0. };
+        let mut cells = Vec::new();
+        while let Some(column) = visible.next() {
             let arrow = self.sort.filter(|sort| sort.column == column).map(|sort| {
-                glyph(if sort.descending { assets::ARROW_DOWN } else { assets::ARROW_UP }, SORT_GLYPH, colors.arrow)
+                let icon = if sort.descending { assets::ARROW_DOWN } else { assets::ARROW_UP };
+                div().flex_none().relative().top(drop).child(glyph(icon, SORT_GLYPH, colors.arrow))
             });
-            let cell = column_cell(div().id(("column", column as usize)), column)
+            let label = div().flex_none().whitespace_nowrap().child(column.label(strings));
+            let cell = column_cell(div().id(("column", column as usize)), column, widths)
+                .relative()
                 .h_full()
+                .child(measures.track(column))
                 .gap(rem(SORT_GAP))
                 .cursor_pointer()
                 .block_mouse_except_scroll()
                 .hover(|style| style.text_color(colors.hover_text));
-            match column.align() {
+            let cell = match column.align() {
                 Align::Start => cell.child(label).children(arrow),
                 Align::End => cell.children(arrow).child(label),
+            };
+            cells.push(cell.on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx))).into_any_element());
+            if let Some(&next) = visible.peek() {
+                cells.push(
+                    measures
+                        .handle(column, next, preview, self.drags_divider(column), colors.arrow, cx)
+                        .opacity(opacity)
+                        .into_any_element(),
+                );
             }
-            .on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx)))
-        });
+        }
         div()
             .relative()
             .h(rem(HEADER_TOP + HEADER))
@@ -184,7 +198,9 @@ impl SearchPage {
             .text_size(rem(DETAIL_SIZE))
             .line_height(rem(DETAIL_LINE))
             .text_color(colors.text)
-            .child(columns(div().h_full()).children(cells))
+            .child(columns(div().h_full()).gap_0().children(cells))
+            .on_drag_move(cx.listener(Self::resize_columns))
+            .child(self.dividers_zone(cx))
     }
 
     fn results(&self, theme: &Theme, language: Language, cx: &Context<Self>) -> AnyElement {
@@ -208,12 +224,12 @@ impl SearchPage {
         let list = uniform_list(
             "files",
             self.results.hits().len(),
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                let theme = cx.global::<Theme>();
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                let widths = this.column_widths(window, cx);
                 range
                     .filter_map(|position| {
                         let hit = this.results.hits().get(position)?;
-                        Some(this.row(position, hit, &mark, theme, language, cx))
+                        Some(this.row(position, hit, &mark, widths, language, cx))
                     })
                     .collect::<Vec<_>>()
             }),
@@ -229,27 +245,33 @@ impl SearchPage {
         position: usize,
         hit: &Hit,
         mark: &Mark,
-        theme: &Theme,
+        widths: ColumnWidths,
         language: Language,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let theme = cx.global::<Theme>();
         let colors = theme.results;
         let selected = self.results.is_selected(position);
         let picked = self.results.is_picked(position);
         let base = if picked && !selected { colors.picked } else { theme.app.background };
         let details = self.details.get(&hit.path).copied().unwrap_or_default();
         let size = details.size.map(|size| language.size(size)).unwrap_or_default();
-        let modified = details.modified.map(|stamp| language.date(stamp)).unwrap_or_default();
-        let detail = |content: String, column: Column| {
-            column_cell(div(), column)
+        let plain = cx.global::<Settings>().hide_shortcut_extensions;
+        let anchor = TipAnchor::default();
+        let detail = |column: Column| {
+            column_cell(div(), column, widths)
                 .text_size(rem(DETAIL_SIZE))
                 .line_height(rem(DETAIL_LINE))
                 .text_color(colors.detail)
-                .child(content)
         };
-        let plain = cx.global::<Settings>().hide_shortcut_extensions;
-        let anchor = TipAnchor::default();
-        let name = column_cell(div(), Column::Name)
+        let size_tip = Tip::new(size.clone()).along(anchor.clone()).at_end();
+        let under = Under::marked(base, colors.selected, mark);
+        let size = detail(Column::Size).child(faded_label("size", size, size_tip, DETAIL_LINE, under));
+        let modified = detail(Column::Modified).children(details.modified.map(|stamp| {
+            let tip = Tip::new(language.date(stamp)).along(anchor.clone()).at_end();
+            stepped_label("modified", language.date_steps(stamp).into(), tip, DETAIL_LINE).flex_1().min_w_0()
+        }));
+        let name = column_cell(div(), Column::Name, widths)
             .gap(rem(ICON_GAP))
             .child(self.results.icon(hit, ICON, theme, cx))
             .child(
@@ -265,7 +287,7 @@ impl SearchPage {
             )
             .when(picked, |cell| cell.child(glyph(assets::CHECK, DETAIL_LINE, colors.shortcut)));
         let folder = hit.folder().to_owned();
-        let folder = column_cell(div(), Column::Folder).child(
+        let folder = column_cell(div(), Column::Folder, widths).child(
             path_label(
                 "folder",
                 SharedString::from(folder.clone()),
@@ -298,8 +320,8 @@ impl SearchPage {
                 .child(anchor.track())
                 .child(name)
                 .when(!Self::shows_preview(cx), |row| row.child(folder))
-                .child(detail(size, Column::Size))
-                .child(detail(modified, Column::Modified)),
+                .child(size)
+                .child(modified),
             )
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
                 this.point_at(position, event.position, window.bounds().origin, cx);
@@ -353,17 +375,20 @@ fn columns(row: Div) -> Div {
     row.flex().items_center().gap(rem(COLUMN_GAP)).px(rem(INDENT))
 }
 
-fn column_cell<E: Styled>(cell: E, column: Column) -> E {
+fn column_cell<E: Styled>(cell: E, column: Column, widths: ColumnWidths) -> E {
     let share = |mut cell: E, share: f32| {
         cell.style().flex_grow = Some(share);
-        cell.flex_basis(rem(0.)).flex_shrink(1.).min_w_0()
+        cell.flex_basis(rem(0.)).flex_shrink(1.)
     };
-    let cell = match column {
-        Column::Name => share(cell, NAME_SHARE),
-        Column::Folder => share(cell, FOLDER_SHARE),
-        Column::Size => cell.flex_none().w(rem(SIZE_COLUMN)),
-        Column::Modified => cell.flex_none().w(rem(MODIFIED_COLUMN)),
+    let chosen = widths.chosen.and_then(|chosen| chosen.get(column as usize).copied());
+    let cell = match (column, chosen) {
+        (Column::Name, chosen) => share(cell, chosen.unwrap_or(NAME_SHARE)),
+        (Column::Folder, chosen) => share(cell, chosen.unwrap_or(FOLDER_SHARE)),
+        (Column::Size | Column::Modified, Some(width)) => cell.flex_basis(rem(width)).flex_shrink(1.),
+        (Column::Size, None) => cell.flex_none().w(rem(SIZE_COLUMN)),
+        (Column::Modified, None) => cell.flex_none().w(rem(MODIFIED_COLUMN)),
     };
+    let cell = cell.min_w(widths.least.get(column as usize).copied().unwrap_or_default());
     let cell = cell.flex().items_center();
     match column.align() {
         Align::Start => cell,

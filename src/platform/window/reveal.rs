@@ -3,7 +3,7 @@ use std::cell::Cell;
 /// How the Vestigo window is coming forward. `Held` and `Asked`: a transition's shape is growing
 /// and the window waits (`Asked`: a show came meanwhile). `Under` and `Shown`: the shape rests on
 /// the window, which appears beneath it without a shadow, before and after its show. `Appearing`:
-/// a show without a transition, whose shadow waits for the window's first frame.
+/// a show without a transition, whose shadow and blur wait for the window's first frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reveal {
     Plain,
@@ -75,6 +75,10 @@ impl Reveal {
 
     pub(super) fn withholds_shadow(self) -> bool {
         matches!(self, Self::Appearing | Self::Under | Self::Shown)
+    }
+
+    pub(super) fn withholds_blur(self) -> bool {
+        self == Self::Appearing
     }
 }
 

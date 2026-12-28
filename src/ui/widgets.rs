@@ -2,12 +2,14 @@ mod color;
 mod field;
 mod path;
 mod slider;
+mod steps;
 
 use color::chip;
 pub(crate) use color::{ColorButton, ColorPick, Hsv, PICKER_INNER, Picked, color_button, preset, sample, swatch};
 pub(crate) use field::{shortcut_field, text_field};
 pub(crate) use path::{path_crumbs, path_label};
 pub(crate) use slider::{Slider, slider};
+pub(crate) use steps::stepped_label;
 
 use super::flow::Mark;
 use super::scroll::{glide, open_at};
@@ -67,6 +69,22 @@ pub(crate) fn faded(
 ) -> Stateful<Div> {
     let clipped = Rc::new(Cell::new(None));
     fading(id, content, tip, line, fade_edge(under.into(), clipped.clone()), clipped)
+}
+
+pub(crate) fn faded_label(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    tip: Tip,
+    line: f32,
+    under: impl Into<Under>,
+) -> Div {
+    let text = text.into();
+    div()
+        .relative()
+        .min_w_0()
+        .h(rem(line))
+        .child(div().invisible().whitespace_nowrap().child(text.clone()))
+        .child(faded(id, text, tip, line, under).absolute().top_0().left_0().right_0())
 }
 
 pub(crate) fn faded_unless_fits(
@@ -437,6 +455,10 @@ pub(crate) fn icon_toggle(id: impl Into<ElementId>, path: &'static str, on: bool
         )
 }
 
+pub(crate) fn reset_button(id: impl Into<ElementId>, theme: &Theme) -> Stateful<Div> {
+    icon_button(id, assets::RESET, theme).mx_0()
+}
+
 pub(crate) fn idle_icon_button(id: impl Into<ElementId>, path: &'static str, theme: &Theme) -> Stateful<Div> {
     let margin = (ICON_BUTTON - GLYPH) / 2.0;
     div()
@@ -698,7 +720,7 @@ fn menu<T: Clone + PartialEq + 'static>(
             )
             .on_click(move |_, window, cx| pick(value.clone(), window, cx))
     });
-    let radius = theme.radius.large;
+    let radius = around_fill(theme.radius.small);
     let list = div()
         .id(OPTIONS_ID)
         .max_h(rem(MENU_HEIGHT))
@@ -721,6 +743,10 @@ fn menu<T: Clone + PartialEq + 'static>(
         .child(list)
         .child(edge_fades(scroll, colors.menu, FILL_GAP))
         .child(frame(radius, colors.frame))
+}
+
+fn around_fill(fill: f32) -> f32 {
+    if fill > 0.0 { fill + FILL_GAP } else { 0.0 }
 }
 
 fn menu_rows(chosen: usize, count: usize, window: &Window) -> (Pixels, Pixels, Pixels) {

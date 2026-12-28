@@ -1,4 +1,4 @@
-use crate::i18n::Stamp;
+use crate::i18n::{Stamp, Strings};
 use crate::index::Hit;
 use crate::platform;
 use rustc_hash::FxHashMap;
@@ -14,6 +14,15 @@ pub(super) enum Column {
 }
 
 impl Column {
+    pub(super) fn label(self, strings: &Strings) -> &'static str {
+        match self {
+            Self::Name => strings.column_name,
+            Self::Folder => strings.column_folder,
+            Self::Size => strings.column_size,
+            Self::Modified => strings.column_modified,
+        }
+    }
+
     pub(super) const ALL: [Self; 4] = [Self::Name, Self::Folder, Self::Size, Self::Modified];
 
     pub(super) fn align(self) -> Align {

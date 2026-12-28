@@ -1,6 +1,10 @@
+use super::backdrop::{Backdrop, Frost};
 use super::reveal::{self, Reveal};
-use super::{borderless, cloak, drop_frame, glass, handle, hide_panel_shadow, outer, paint_now, set_attribute};
-use std::cell::Cell;
+use super::{
+    borderless, cloak, drop_frame, glass, handle, hide_panel_backdrop, hide_panel_shadow, ours, outer, paint_now,
+    set_attribute,
+};
+use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
@@ -9,7 +13,7 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     HWND_TOPMOST, MA_NOACTIVATE, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WM_MOUSEACTIVATE,
-    WM_NCCALCSIZE, WM_NCHITTEST, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WM_NCCALCSIZE, WM_NCHITTEST, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::BOOL;
 
@@ -45,6 +49,7 @@ pub(crate) struct Area {
 }
 
 thread_local! {
+    static BACKDROP: RefCell<Option<Backdrop>> = const { RefCell::new(None) };
     static WINDOW: Cell<Option<HWND>> = const { Cell::new(None) };
 }
 
@@ -93,7 +98,7 @@ pub(crate) fn app_window_revealed() -> bool {
 }
 
 /// Shows the overlay over `area` with its first frame painted.
-pub(crate) fn begin_transition(area: Area) -> bool {
+pub(crate) fn begin_transition(area: Area, frost: Option<Frost>) -> bool {
     let Some(hwnd) = WINDOW.get() else { return false };
     let rect = RECT { left: area.left, top: area.top, right: area.right, bottom: area.bottom };
     cloak(hwnd, true);
@@ -113,6 +118,14 @@ pub(crate) fn begin_transition(area: Area) -> bool {
     paint_now(hwnd);
     let _ = unsafe { DwmFlush() };
     hide_panel_shadow();
+    if let Some((frost, panel)) = frost.zip(ours()) {
+        with_backdrop(|slot| {
+            if let Some(backdrop) = Backdrop::ensure(slot, WS_EX_TOPMOST, "transition") {
+                backdrop.lay(panel, rect, frost, true);
+                hide_panel_backdrop();
+            }
+        });
+    }
     cloak(hwnd, false);
     placed
 }
@@ -123,8 +136,33 @@ pub(crate) fn paint_transition() {
     }
 }
 
+pub(crate) fn frost_transition(frost: Frost) {
+    with_backdrop(|slot| {
+        if let Some(backdrop) = slot {
+            backdrop.fill(frost);
+        }
+    });
+}
+
+pub(crate) fn clear_transition() {
+    with_backdrop(|slot| {
+        if let Some(backdrop) = slot {
+            backdrop.hide();
+        }
+    });
+}
+
+fn with_backdrop(act: impl FnOnce(&mut Option<Backdrop>)) {
+    BACKDROP.with(|cell| {
+        if let Ok(mut backdrop) = cell.try_borrow_mut() {
+            act(&mut backdrop);
+        }
+    });
+}
+
 /// Hands the shadow from the overlay to the window within one composition.
 pub(crate) fn end_transition() {
+    clear_transition();
     release_app_window();
     borderless::end_reveal();
     let _ = unsafe { DwmFlush() };

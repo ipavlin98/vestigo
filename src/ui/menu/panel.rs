@@ -9,10 +9,10 @@ use super::{CONTEXT, MENU_EDGE, Menu, MenuEntry, MenuIcon, MenuItem, ROOT};
 use crate::assets;
 use crate::platform::{IconSource, MenuAt};
 use crate::settings::Settings;
-use crate::theme::{BASE_REM, GRID, Theme, pixels, rem};
+use crate::theme::{BASE_REM, Corners, GRID, Theme, pixels, rem};
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render, ScrollHandle,
-    SharedString, Subscription, Window, div, img, point, prelude::*, px,
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
+    ScrollHandle, SharedString, Stateful, Subscription, Window, div, img, point, prelude::*, px,
 };
 
 const MIN_WIDTH: f32 = 224.0;
@@ -21,7 +21,6 @@ const MAX_HEIGHT: f32 = 640.0;
 const SEPARATOR: f32 = INSET;
 const ROWS_ID: &str = "menu-rows";
 const REVEAL_ID: &str = "menu-reveal";
-const AREA_ID: &str = "menu-area";
 
 pub(in crate::ui) struct Panel {
     menu: Entity<Menu>,
@@ -132,6 +131,14 @@ pub(super) fn row_span(entries: &[MenuEntry], row: usize) -> (f32, f32) {
     (if first { 0. } else { top - FILL_GAP }, bottom)
 }
 
+pub(super) fn reach(entries: &[MenuEntry], row: usize) -> [f32; 2] {
+    let toward = |neighbour: Option<usize>| match neighbour.and_then(|neighbour| entries.get(neighbour)) {
+        Some(MenuEntry::Item(_)) => FILL_GAP,
+        Some(MenuEntry::Heading { .. } | MenuEntry::Separator) | None => 0.,
+    };
+    [toward(row.checked_sub(1)), toward(Some(row + 1))]
+}
+
 fn has_icons(entries: &[MenuEntry]) -> bool {
     entries.iter().any(|entry| matches!(entry, MenuEntry::Item(item) if !matches!(item.icon, MenuIcon::Blank)))
 }
@@ -223,14 +230,23 @@ impl Render for Panel {
         let pixels = self.pixels();
         let replace_small = cx.global::<Settings>().replace_small_icons;
         let icons = has_icons(&level.entries);
+        let radius = row_radius(corners, theme.radius.small);
         let mark = Mark::default();
-        let fill = Fill { radius: theme.radius.small, color: theme.results.selected };
+        let fill = Fill { radius, color: theme.results.selected };
         let indicator = mark.indicator(fill);
         let rows = level.entries.iter().enumerate().map(|(row, entry)| match entry {
             MenuEntry::Item(item) => {
-                let look =
-                    Look { selected: level.selected == Some(row), icons, pixels, replace_small, area, fits: self.fits };
-                item_row(&self.menu, (depth, row), item, look, &mark, theme, cx)
+                let look = Look {
+                    selected: level.selected == Some(row),
+                    icons,
+                    pixels,
+                    replace_small,
+                    area,
+                    fits: self.fits,
+                    radius,
+                };
+                let zone = zone(&self.menu, (depth, row), &level.entries);
+                item_row(zone, row, item, look, &mark, theme, cx)
             }
             MenuEntry::Heading { label, button } => heading(label.clone(), button.clone(), theme),
             MenuEntry::Separator => separator(theme),
@@ -239,10 +255,12 @@ impl Render for Panel {
         panel
             .child(
                 div()
-                    .id(AREA_ID)
                     .relative()
                     .size_full()
-                    .on_mouse_move(on_level(&self.menu, self.index, Menu::rest))
+                    .on_mouse_move({
+                        let menu = self.menu.clone();
+                        move |_, _, cx| menu.update(cx, |menu, cx| menu.point(depth, None, cx))
+                    })
                     .child(glide_rows(ROWS_ID, self.scroll.clone(), rests(&level.entries, window)))
                     .child(scroll_to_span(REVEAL_ID, self.scroll.clone(), reveal, menu.reveal))
                     .child(indicator)
@@ -281,6 +299,12 @@ struct Look {
     replace_small: bool,
     area: Bounds<gpui::Pixels>,
     fits: bool,
+    radius: f32,
+}
+
+pub(super) fn row_radius(corners: Corners, plain: f32) -> f32 {
+    let outer = corners.all().into_iter().fold(0., f32::max);
+    if outer > FILL_GAP { outer - FILL_GAP } else { plain.min(outer) }
 }
 
 fn on<A: gpui::Action>(
@@ -291,24 +315,30 @@ fn on<A: gpui::Action>(
     move |action, _, cx| menu.update(cx, |menu, cx| job(menu, action, cx))
 }
 
-fn on_level<E>(
-    menu: &Entity<Menu>,
-    index: usize,
-    job: fn(&mut Menu, usize, &mut Context<Menu>),
-) -> impl Fn(&E, &mut Window, &mut App) + 'static {
+fn zone(menu: &Entity<Menu>, (depth, row): (usize, usize), entries: &[MenuEntry]) -> Stateful<Div> {
+    let [above, below] = reach(entries, row);
+    let clicks = entries.get(row).is_some_and(MenuEntry::selectable);
     let menu = menu.clone();
-    move |_, _, cx| {
-        menu.update(cx, |menu, cx| {
-            if let Some((depth, _)) = menu.level_on(index) {
-                job(menu, depth, cx);
-            }
+    div()
+        .id(("menu-zone", row))
+        .absolute()
+        .left(rem(-FILL_GAP))
+        .right(rem(-FILL_GAP))
+        .top(rem(-above))
+        .bottom(rem(-below))
+        .block_mouse_except_scroll()
+        .on_mouse_move({
+            let menu = menu.clone();
+            move |_, _, cx| menu.update(cx, |menu, cx| menu.point(depth, Some(row), cx))
         })
-    }
+        .when(clicks, |zone| {
+            zone.cursor_pointer().on_click(move |_, _, cx| menu.update(cx, |menu, cx| menu.activate(depth, row, cx)))
+        })
 }
 
 fn item_row(
-    menu: &Entity<Menu>,
-    (depth, row): (usize, usize),
+    zone: Stateful<Div>,
+    row: usize,
     item: &MenuItem,
     look: Look,
     mark: &Mark,
@@ -321,27 +351,17 @@ fn item_row(
     let label = item.label.clone();
     let tip = Tip::new(label.clone()).inside(look.area);
     div()
-        .id(("menu-item", row))
         .flex_none()
         .h(rem(CONTROL))
         .px(rem(INDENT))
         .flex()
         .items_center()
         .gap(rem(LABEL_GAP))
-        .rounded(rem(theme.radius.small))
-        .block_mouse_except_scroll()
+        .rounded(rem(look.radius))
         .relative()
+        .child(zone)
         .when(look.selected, |element| element.child(mark.spot()))
-        .when(enabled, |element| element.cursor_pointer())
         .when(!enabled, |element| element.text_color(colors.empty))
-        .on_mouse_move({
-            let menu = menu.clone();
-            move |_, _, cx| menu.update(cx, |menu, cx| menu.point(depth, row, cx))
-        })
-        .on_click({
-            let menu = menu.clone();
-            move |_, _, cx| menu.update(cx, |menu, cx| menu.activate(depth, row, cx))
-        })
         .when(look.icons, |element| element.child(icon(&item.icon, &look, theme, cx)))
         .child(faded_unless_fits(("menu-label", row), label, tip, NAME_LINE, under, look.fits).flex_1().min_w_0())
         .children(item.hint.clone().map(|hint| {

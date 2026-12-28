@@ -183,10 +183,10 @@ pub(crate) fn style_app_window(chrome: Chrome, zoom: f32, caption: Caption) {
 
 fn sync_chrome(hwnd: HWND) {
     let style =
-        STYLE.with_borrow(|style| style.as_ref().map(|(chrome, zoom)| (chrome.blur, chrome.shadow.clone(), *zoom)));
+        STYLE.with_borrow(|style| style.as_ref().map(|(chrome, zoom)| (chrome.frost(), chrome.shadow.clone(), *zoom)));
     let Some((blur, layers, zoom)) = style else { return };
     let shown = unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() };
-    sync_backdrop(hwnd, blur, shown);
+    sync_backdrop(hwnd, blur * ratio(hwnd, zoom), shown);
     sync_shadow(hwnd, if shown { layers } else { Vec::new() }, ratio(hwnd, zoom));
 }
 
@@ -212,10 +212,10 @@ fn sync_shadow(hwnd: HWND, layers: Vec<ShadowLayer>, ratio: f32) {
     });
 }
 
-fn sync_backdrop(hwnd: HWND, blur: bool, shown: bool) {
+fn sync_backdrop(hwnd: HWND, blur: f32, shown: bool) {
     BACKDROP.with(|cell| {
         let Ok(mut backdrop) = cell.try_borrow_mut() else { return };
-        if !blur {
+        if blur <= 0.0 {
             *backdrop = None;
             return;
         }
@@ -228,7 +228,8 @@ fn sync_backdrop(hwnd: HWND, blur: bool, shown: bool) {
         if let Some(backdrop) = Backdrop::ensure(&mut backdrop, WINDOW_EX_STYLE::default(), "Vestigo window") {
             let window = outer(hwnd);
             let flat = Shape::new(window, Corners::default(), 1.0);
-            backdrop.place(hwnd, window, REGION.get().unwrap_or(flat));
+            let level = if reveal::current().withholds_blur() { 0.0 } else { 1.0 };
+            backdrop.place(hwnd, window, REGION.get().unwrap_or(flat), blur, level);
         }
     });
 }

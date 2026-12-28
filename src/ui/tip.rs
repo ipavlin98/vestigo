@@ -27,6 +27,7 @@ pub(crate) struct Tip {
 enum Start {
     Anchor,
     Text,
+    End,
 }
 
 #[derive(Clone, Copy)]
@@ -56,6 +57,10 @@ impl Tip {
 
     pub(crate) fn at_text(self) -> Self {
         Self { start: Start::Text, ..self }
+    }
+
+    pub(crate) fn at_end(self) -> Self {
+        Self { start: Start::End, ..self }
     }
 
     pub(crate) fn on_left(self) -> Self {
@@ -117,7 +122,7 @@ pub(crate) fn hide_tips_on_keys(cx: &mut App) -> Subscription {
 }
 
 pub(super) fn with_tip(element: Stateful<Div>, tip: Tip, clipped: Rc<Cell<Option<Bounds<Pixels>>>>) -> Stateful<Div> {
-    element.tooltip(move |_, cx| {
+    element.tooltip(move |window, cx| {
         let scrolls = cx.default_global::<Scrolls>().0;
         let placed = clipped.get().map(|own| {
             let band = tip.anchor.as_ref().and_then(|anchor| anchor.0.get());
@@ -134,8 +139,20 @@ pub(super) fn with_tip(element: Stateful<Div>, tip: Tip, clipped: Rc<Cell<Option
                 (Fit::Anchor, Start::Text) => {
                     Bounds::from_corners(point(own.left(), anchor.top()), anchor.bottom_right())
                 }
+                (Fit::Anchor, Start::End) => {
+                    let end = (own.right() + pixels(INDENT, window)).min(anchor.right());
+                    Bounds::from_corners(anchor.origin, point(end, anchor.bottom()))
+                }
             };
-            Placed { text: tip.text.clone(), area: tip.area, anchor, fit: tip.fit, side: tip.side, gap }
+            Placed {
+                text: tip.text.clone(),
+                area: tip.area,
+                anchor,
+                start: tip.start,
+                fit: tip.fit,
+                side: tip.side,
+                gap,
+            }
         });
         cx.new(|_| TipCard { placed, scrolls }).into()
     })
@@ -145,6 +162,7 @@ struct Placed {
     text: SharedString,
     area: Option<Bounds<Pixels>>,
     anchor: Bounds<Pixels>,
+    start: Start,
     fit: Fit,
     side: Side,
     gap: f32,
@@ -158,7 +176,8 @@ struct TipCard {
 impl Render for TipCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scrolled = cx.try_global::<Scrolls>().map_or(0, |scrolls| scrolls.0) != self.scrolls;
-        let Some(Placed { text, area, anchor, fit, side, gap }) = self.placed.as_ref().filter(|_| !scrolled) else {
+        let Some(Placed { text, area, anchor, start, fit, side, gap }) = self.placed.as_ref().filter(|_| !scrolled)
+        else {
             return div().into_any_element();
         };
         let theme = cx.global::<Theme>();
@@ -195,9 +214,10 @@ impl Render for TipCard {
             Side::Left => (anchor.center().y - height / 2., anchor.left() - gap - width),
             Side::Below => {
                 let top = if below + height <= area.bottom() || above < area.top() { below } else { above };
-                let left = match fit {
-                    Fit::Anchor => anchor.left(),
-                    Fit::Text => anchor.center().x - width / 2.,
+                let left = match (fit, start) {
+                    (Fit::Anchor, Start::Anchor | Start::Text) => anchor.left(),
+                    (Fit::Anchor, Start::End) => anchor.right() - width,
+                    (Fit::Text, _) => anchor.center().x - width / 2.,
                 };
                 (top, left)
             }

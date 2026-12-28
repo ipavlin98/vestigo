@@ -22,8 +22,8 @@ const ROOT: usize = 0;
 const WARM_PANELS: usize = 4;
 const MAX_DEPTH: usize = 8;
 const HOVER_DWELL: Duration = Duration::from_millis(40);
-const AIM_DELAY: Duration = Duration::from_millis(200);
-const LEAVE_DELAY: Duration = Duration::from_millis(300);
+const AIM_DELAY: Duration = Duration::from_millis(80);
+const REST_DELAY: Duration = Duration::from_millis(200);
 const PAGE: usize = 8;
 const MENU_EDGE: f32 = FILL_GAP + INDENT;
 
@@ -163,7 +163,7 @@ pub(crate) struct Menu {
     active: usize,
     reveal: usize,
     pending: Option<Task<()>>,
-    leaving: Option<(usize, Task<()>)>,
+    waiting: Option<Task<()>>,
     root: MenuAt,
     chrome: Chrome,
     driver: Driver,
@@ -184,7 +184,7 @@ pub(crate) fn start(cx: &mut App) {
         active: ROOT,
         reveal: 0,
         pending: None,
-        leaving: None,
+        waiting: None,
         root: MenuAt::Cursor,
         chrome: Chrome::default(),
         driver: Driver::Pointer,
@@ -332,7 +332,7 @@ impl Menu {
         cx.emit(Toggled);
         let shown: Vec<usize> = self.levels.drain(..).map(|level| level.panel).filter(|&panel| panel != ROOT).collect();
         self.pending = None;
-        self.leaving = None;
+        self.waiting = None;
         self.driver = Driver::Pointer;
         self.active = ROOT;
         self.levels.push(Level { entries, selected: None, parent: None, panel: ROOT });
@@ -374,6 +374,7 @@ impl Menu {
 
     fn collapse(&mut self, keep: usize, cx: &mut Context<Self>) {
         self.pending = None;
+        self.waiting = None;
         if self.levels.len() <= keep {
             return;
         }
@@ -385,7 +386,7 @@ impl Menu {
 
     fn close(&mut self, restore: bool, choose: Option<Choose>, cx: &mut Context<Self>) {
         self.pending = None;
-        self.leaving = None;
+        self.waiting = None;
         if self.levels.is_empty() {
             return;
         }
@@ -405,76 +406,76 @@ impl Menu {
         .detach();
     }
 
-    fn point(&mut self, depth: usize, row: usize, cx: &mut Context<Self>) {
-        let aiming = match platform::pointer_move(self.levels.get(depth + 1).map(|below| below.panel)) {
+    fn point(&mut self, depth: usize, row: Option<usize>, cx: &mut Context<Self>) {
+        let Some(level) = self.levels.get(depth) else { return };
+        let (parent, selected) = (level.parent, level.selected);
+        let row = row.filter(|&row| level.entries.get(row).is_some_and(MenuEntry::selectable));
+        let submenu = self.levels.get(depth + 1).filter(|below| below.parent == selected).map(|below| below.panel);
+        let aiming = match platform::pointer_move(submenu) {
             PointerMove::Still => return,
             PointerMove::Free => false,
             PointerMove::Aiming => true,
         };
-        let Some(level) = self.levels.get(depth) else { return };
-        let parent = level.parent;
-        let selectable = level.entries.get(row).is_some_and(MenuEntry::selectable);
-        let opens = level.item(row).is_some_and(|item| item.submenu.is_some());
+        if row.is_none() && self.driver == Driver::Keys {
+            return;
+        }
+        self.driver = Driver::Pointer;
+        self.waiting = None;
+        if self.active != depth {
+            self.active = depth;
+            self.pending = None;
+        }
         if let Some(parent) = parent
             && let Some(up) = depth.checked_sub(1).and_then(|up| self.levels.get_mut(up))
             && up.selected != Some(parent)
         {
             up.selected = Some(parent);
-            self.pending = None;
             cx.notify();
         }
-        self.active = depth;
-        if !selectable {
-            self.rest(depth, cx);
-            return;
+        match row {
+            Some(row) if !aiming || selected == Some(row) => self.pick(depth, row, cx),
+            Some(_) | None if row != selected => self.wait(depth, row, cx),
+            Some(_) | None => {}
         }
-        self.driver = Driver::Pointer;
-        self.leaving = None;
-        let Some(level) = self.levels.get_mut(depth) else { return };
-        if level.selected == Some(row) {
-            if self.pending.is_some() || !opens {
-                return;
-            }
-        } else {
-            level.selected = Some(row);
-            cx.notify();
-        }
-        if self.levels.get(depth + 1).is_some_and(|below| below.parent == Some(row)) {
-            self.pending = None;
-            return;
-        }
-        self.expand(depth, row, false, if aiming { AIM_DELAY } else { HOVER_DWELL }, cx);
     }
 
-    fn rest(&mut self, depth: usize, cx: &mut Context<Self>) {
-        if self.driver == Driver::Keys {
-            return;
-        }
-        let Some(level) = self.levels.get(depth) else { return };
-        if level.selected.is_none() && self.levels.len() <= depth + 1 {
-            self.leaving = None;
-            return;
-        }
-        if self.leaving.as_ref().is_some_and(|(pending, _)| *pending == depth) {
-            return;
-        }
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(LEAVE_DELAY).await;
-            let _ = this.update(cx, |menu, cx| menu.settle(depth, cx));
-        });
-        self.leaving = Some((depth, task));
+    fn wait(&mut self, depth: usize, row: Option<usize>, cx: &mut Context<Self>) {
+        let delay = if row.is_some() { AIM_DELAY } else { REST_DELAY };
+        self.pending = None;
+        self.waiting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |menu, cx| menu.settle(depth, row, cx));
+        }));
     }
 
-    fn settle(&mut self, depth: usize, cx: &mut Context<Self>) {
-        self.leaving = None;
+    fn settle(&mut self, depth: usize, row: Option<usize>, cx: &mut Context<Self>) {
         let Some(level) = self.levels.get_mut(depth) else { return };
         if !platform::pointer_on_panel(level.panel) {
             return;
         }
-        level.selected = None;
-        self.collapse(depth + 1, cx);
-        self.active = depth;
-        cx.notify();
+        match row {
+            Some(row) => self.pick(depth, row, cx),
+            None => {
+                level.selected = None;
+                self.collapse(depth + 1, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    fn pick(&mut self, depth: usize, row: usize, cx: &mut Context<Self>) {
+        let Some(level) = self.levels.get_mut(depth) else { return };
+        let changed = level.selected.replace(row) != Some(row);
+        let opens = level.item(row).is_some_and(|item| item.submenu.is_some());
+        if changed {
+            cx.notify();
+        }
+        let below = self.levels.get(depth + 1);
+        if below.is_some_and(|below| below.parent == Some(row)) {
+            self.pending = None;
+        } else if changed || (self.pending.is_none() && (opens || below.is_some())) {
+            self.expand(depth, row, false, HOVER_DWELL, cx);
+        }
     }
 
     fn activate(&mut self, depth: usize, row: usize, cx: &mut Context<Self>) {
@@ -518,9 +519,6 @@ impl Menu {
 
     fn attach(&mut self, depth: usize, row: usize, entries: Vec<MenuEntry>, keyboard: bool, cx: &mut Context<Self>) {
         if self.levels.get(depth).and_then(|level| level.selected) != Some(row) {
-            return;
-        }
-        if !keyboard && self.leaving.as_ref().is_some_and(|(pending, _)| *pending == depth) {
             return;
         }
         if entries.is_empty() {
@@ -567,7 +565,7 @@ impl Menu {
 
     fn keys(&mut self) {
         self.driver = Driver::Keys;
-        self.leaving = None;
+        self.waiting = None;
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -641,6 +639,18 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Corners;
+
+    #[test]
+    fn rows_share_the_centre_of_the_menu_corners() {
+        let round =
+            |radius: f32| Corners { top_left: radius, top_right: radius, bottom_right: radius, bottom_left: radius };
+        assert_eq!(panel::row_radius(round(12.0), 6.0), 8.0);
+        assert_eq!(panel::row_radius(round(8.0), 4.0), 4.0);
+        assert_eq!(panel::row_radius(Corners { top_left: 0.0, top_right: 0.0, ..round(12.0) }, 6.0), 8.0);
+        assert_eq!(panel::row_radius(round(4.0), 2.0), 2.0, "no room for a common centre");
+        assert_eq!(panel::row_radius(round(0.0), 6.0), 0.0);
+    }
 
     fn level(entries: Vec<MenuEntry>, selected: Option<usize>) -> Level {
         Level { entries, selected, parent: None, panel: ROOT }
@@ -722,6 +732,16 @@ mod tests {
         assert_eq!(panel::row_span(&entries, 1), (0.0, 76.0), "the heading above the first item scrolls in with it");
         assert_eq!(panel::row_span(&entries, 2), (72.0, 112.0));
         assert_eq!(panel::row_span(&entries, 4), (120.0, 160.0));
+    }
+
+    #[test]
+    fn items_of_one_group_share_the_gap_and_groups_stay_apart() {
+        let heading = MenuEntry::Heading { label: "title".into(), button: None };
+        let entries = vec![heading, enabled(), MenuEntry::Separator, enabled(), enabled(), enabled()];
+        assert_eq!(panel::reach(&entries, 1), [0.0, 0.0], "neither the heading nor the separator opens the item");
+        assert_eq!(panel::reach(&entries, 3), [0.0, 4.0]);
+        assert_eq!(panel::reach(&entries, 4), [4.0, 4.0]);
+        assert_eq!(panel::reach(&entries, 5), [4.0, 0.0], "the edge of the menu is no item");
     }
 
     #[test]

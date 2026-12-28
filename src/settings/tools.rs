@@ -88,7 +88,7 @@ impl BuiltinAction {
         }
     }
 
-    fn action(self) -> ActionSpec {
+    pub(super) fn action(self) -> ActionSpec {
         ActionSpec {
             builtin: Some(self),
             shortcut: self.shortcut().and_then(Shortcut::parse),
@@ -313,7 +313,7 @@ impl Default for CommandSpec {
 }
 
 impl CommandSpec {
-    fn builtin(builtin: BuiltinCommand) -> Self {
+    pub(super) fn builtin(builtin: BuiltinCommand) -> Self {
         let (shortcut, scope) =
             builtin.shortcut().map_or((None, Scope::Vestigo), |(text, scope)| (Shortcut::parse(text), scope));
         Self {

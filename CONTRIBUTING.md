@@ -55,8 +55,8 @@ agents alike. Read the parts your change touches. The short version:
 
 ## Translations
 
-Every string the user sees lives in `src/i18n`: the list of fields in `i18n.rs`, the values in `i18n/en.rs` and
-`i18n/ru.rs`. A new string goes into both languages. To add a language, copy `en.rs`, translate it and register it in
+Every string the user sees lives in `src/i18n`: the list of fields in `i18n.rs`, the values in `i18n/en.rs`,
+`i18n/ru.rs` and `i18n/zh_cn.rs`. A new string goes into every language. To add a language, copy `en.rs`, translate it and register it in
 `i18n.rs`.
 
 ## Releasing
