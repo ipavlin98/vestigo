@@ -1,8 +1,13 @@
 use super::volume::{Area, Prefer, ROOT, Volume};
 use super::{Boosts, Counts, Facets, Focus, Hit, Index, Ranking, Results, SHORTLIST, Token, context_score};
-use crate::search::{Listed, Query, Reach};
+use crate::search::{Listed, Query, Reach, Tail};
 use parking_lot::RwLock;
 use std::sync::Arc;
+
+enum Unanchored {
+    Everywhere,
+    Empty,
+}
 
 enum Scope {
     Everywhere,
@@ -24,6 +29,7 @@ impl Scope {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Search<'a> {
     query: &'a Query,
     boosts: &'a Boosts,
@@ -31,7 +37,7 @@ struct Search<'a> {
     limit: usize,
     facets: &'a Facets,
     token: &'a Token,
-    ranking: Ranking,
+    ranking: &'a Ranking,
 }
 
 impl Search<'_> {
@@ -86,6 +92,10 @@ impl Search<'_> {
     }
 }
 
+fn resolve(volumes: &[Arc<RwLock<Volume>>], anchor: Option<&str>, path: &[&str]) -> Vec<Vec<u32>> {
+    volumes.iter().map(|volume| volume.read().folders_at(anchor, path)).collect()
+}
+
 fn hit(volume: &Volume, index: u32) -> Hit {
     let mut hit = Hit::new(volume.path(index), volume.is_dir(index));
     if let Some(meta) = volume.meta(index) {
@@ -109,34 +119,63 @@ impl Index {
             return self.search_content(query, content, boosts, limit, facets, token);
         }
         let volumes: Vec<Arc<RwLock<Volume>>> = self.volumes.read().clone();
-        let search = Search { query, boosts, focus, limit, facets, token, ranking: self.ranking.read().clone() };
+        let ranking = self.ranking.read().clone();
+        let search = Search { query, boosts, focus, limit, facets, token, ranking: &ranking };
         let Some(place) = query.place() else { return self.matching(&volumes, &search, &Scope::Everywhere) };
-        let path = place.path();
-        let resolved = || -> Vec<Vec<u32>> {
-            volumes.iter().map(|volume| volume.read().folders_at(place.anchor(), &path)).collect()
-        };
-        let tail = match place.reach() {
-            Reach::Subtree => return self.matching(&volumes, &search, &Scope::Subtree(resolved())),
-            Reach::Contents(tail) => tail,
-        };
-        let folders = resolved();
+        match place.reach() {
+            Reach::Subtree { whole } => {
+                let folders = resolve(&volumes, place.anchor(), &place.path());
+                if folders.iter().any(|found| !found.is_empty()) {
+                    return self.matching(&volumes, &search, &Scope::Subtree(folders));
+                }
+                let Some(tail) = whole else {
+                    return self.matching(&volumes, &search, &Scope::Subtree(folders));
+                };
+                let parents = place.above();
+                let listing = query.for_contents();
+                let search = Search { query: &listing, ..search };
+                self.list_place(&volumes, &search, place.anchor(), &parents, Some(tail), Unanchored::Empty)
+            }
+            Reach::Contents(tail) => {
+                let parents = place.parents();
+                self.list_place(&volumes, &search, place.anchor(), &parents, tail.as_ref(), Unanchored::Everywhere)
+            }
+        }
+    }
+
+    fn list_place(
+        &self,
+        volumes: &[Arc<RwLock<Volume>>],
+        search: &Search,
+        anchor: Option<&str>,
+        parents: &[&str],
+        tail: Option<&Tail>,
+        unanchored: Unanchored,
+    ) -> Option<(Results, Counts)> {
+        let mut path = parents.to_vec();
+        if let Some(tail) = tail {
+            path.push(&tail.name);
+        }
+        let folders = resolve(volumes, anchor, &path);
         match folders.iter().map(Vec::len).sum::<usize>() {
             0 => {}
-            1 => return search.contents(&volumes, &folders),
-            _ => return Some(search.folders(&volumes, &folders, tail.as_ref().map(|tail| &*tail.query))),
+            1 => return search.contents(volumes, &folders),
+            _ => return Some(search.folders(volumes, &folders, tail.map(|tail| &*tail.query))),
         }
-        let Some(tail) = tail else { return Some((Results::default(), Counts::new(facets))) };
-        let search = Search { query: &tail.query, ..search };
-        let parents = place.parents();
-        if place.anchor().is_none() && parents.is_empty() {
-            return self.matching(&volumes, &search, &Scope::Everywhere);
+        let Some(tail) = tail else { return Some((Results::default(), Counts::new(search.facets))) };
+        let search = Search { query: &tail.query, ..*search };
+        if anchor.is_none() && parents.is_empty() {
+            return match unanchored {
+                Unanchored::Everywhere => self.matching(volumes, &search, &Scope::Everywhere),
+                Unanchored::Empty => Some((Results::default(), Counts::new(search.facets))),
+            };
         }
-        let folders = volumes.iter().map(|volume| volume.read().folders_at(place.anchor(), &parents)).collect();
-        self.matching(&volumes, &search, &Scope::Children(folders))
+        let folders = resolve(volumes, anchor, parents);
+        self.matching(volumes, &search, &Scope::Children(folders))
     }
 
     fn matching(&self, volumes: &[Arc<RwLock<Volume>>], search: &Search, scope: &Scope) -> Option<(Results, Counts)> {
-        let Search { query, boosts, focus, limit, facets, token, ref ranking } = *search;
+        let Search { query, boosts, focus, limit, facets, token, ranking } = *search;
         let mut counts = Counts::new(facets);
         let sorter = facets.sorter();
         let mut total = 0;

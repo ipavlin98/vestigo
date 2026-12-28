@@ -21,7 +21,7 @@ pub(crate) struct Place {
 
 pub(crate) enum Reach {
     Contents(Option<Tail>),
-    Subtree,
+    Subtree { whole: Option<Tail> },
 }
 
 pub(crate) struct Tail {
@@ -42,12 +42,22 @@ impl Place {
             (Some(format!("{letter}:")), rest)
         };
         let folders: Vec<String> = rest.split('\\').filter(|part| !part.is_empty()).map(str::to_owned).collect();
-        (anchor.is_some() || !folders.is_empty()).then_some(Self { anchor, folders, reach: Reach::Subtree })
+        (anchor.is_some() || !folders.is_empty()).then_some(Self {
+            anchor,
+            folders,
+            reach: Reach::Subtree { whole: None },
+        })
     }
 
     pub(super) fn alone(&mut self, open: bool, rules: &[Rule]) {
         let tail = if open { None } else { self.folders.pop() };
         self.reach = Reach::Contents(tail.map(|name| Tail { query: Box::new(Query::named(&name, rules)), name }));
+    }
+
+    pub(super) fn with_whole(&mut self, suffix: &str, rules: &[Rule]) {
+        let Some(last) = self.folders.last() else { return };
+        let name = format!("{last}{suffix}");
+        self.reach = Reach::Subtree { whole: Some(Tail { query: Box::new(Query::named(&name, rules)), name }) };
     }
 
     pub(crate) fn anchor(&self) -> Option<&str> {
@@ -60,6 +70,10 @@ impl Place {
 
     pub(crate) fn parents(&self) -> Vec<&str> {
         self.folders.iter().map(String::as_str).collect()
+    }
+
+    pub(crate) fn above(&self) -> Vec<&str> {
+        self.folders.split_last().map_or(&[][..], |(_, above)| above).iter().map(String::as_str).collect()
     }
 
     pub(crate) fn path(&self) -> Vec<&str> {

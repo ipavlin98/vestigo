@@ -10,7 +10,7 @@ mod tests;
 pub(crate) use content::ContentQuery;
 pub(crate) use filter::{Builtin, Filter, Kinds, Rule};
 pub(crate) use fuzzy::{Name, alphabet};
-pub(crate) use place::{Listed, Place, Reach, enter, origin, up};
+pub(crate) use place::{Listed, Place, Reach, Tail, enter, origin, up};
 pub(crate) use syntax::{Clock, Period};
 
 use memchr::memmem::Finder;
@@ -311,38 +311,55 @@ impl Query {
 
     pub(crate) fn parse_with(input: &str, grammar: &Grammar, rule: Option<Rule>) -> Option<Self> {
         let mut query = Self { rules: rule.into_iter().collect(), ..Self::default() };
+        let base_rules = query.rules.len();
         let tokens = syntax::tokens(input);
         let alone = tokens.len() == 1;
         let open = tokens.first().is_some_and(|token| place::is_open(&token.text));
+        let unclosed_tail = (!alone)
+            .then(|| tokens.first())
+            .flatten()
+            .filter(|first| !first.quoted && !first.negated && !open && first.text.contains(['\\', '/']))
+            .and_then(|first| input.trim().get(first.text.len()..))
+            .filter(|tail| !tail.contains(['\\', '/']) && !tail.contains(syntax::FORBIDDEN));
+        let mut tokens = tokens.into_iter();
+        if let Some(first) = tokens.next() {
+            query.add(first, grammar);
+        }
+        let first_place = query.place.is_some();
         for token in tokens {
             query.add(token, grammar);
         }
-        if let Some(place) = query.place.as_mut().filter(|_| alone) {
-            place.alone(open, &query.rules);
+        let plain_words = !query.names.is_empty() && !query.has_modifiers(base_rules);
+        if let Some(place) = query.place.as_mut() {
+            if alone {
+                place.alone(open, &query.rules);
+            } else if first_place
+                && plain_words
+                && let Some(tail) = unclosed_tail
+            {
+                place.with_whole(&tail.to_lowercase(), &query.rules);
+            }
         }
-        let empty = query.place.is_none()
-            && query.names.is_empty()
-            && query.phrases.is_empty()
-            && query.excluded.is_empty()
-            && query.paths.is_empty()
-            && query.rules.is_empty()
-            && query.extensions.is_empty()
-            && query.excluded_extensions.is_empty()
-            && query.dates.is_empty()
-            && query.sizes.is_empty()
-            && query.content.is_none();
+        let empty = query.place.is_none() && query.names.is_empty() && !query.has_modifiers(0);
         (!empty).then_some(query)
+    }
+
+    fn has_modifiers(&self, base_rules: usize) -> bool {
+        !self.phrases.is_empty()
+            || !self.excluded.is_empty()
+            || !self.paths.is_empty()
+            || self.rules.len() != base_rules
+            || !self.extensions.is_empty()
+            || !self.excluded_extensions.is_empty()
+            || !self.dates.is_empty()
+            || !self.sizes.is_empty()
+            || self.content.is_some()
     }
 
     fn add(&mut self, token: syntax::Token, grammar: &Grammar) {
         let lower = token.text.to_lowercase();
         if token.quoted {
-            match (&mut self.content, token.negated, lower.is_empty()) {
-                (_, _, true) => {}
-                (Some(content), negated, false) => content.add(&token.text, negated),
-                (None, true, false) => self.excluded.push(Finder::new(lower.as_bytes()).into_owned()),
-                (None, false, false) => self.phrases.push(Spelling::new(&lower)),
-            }
+            self.add_quoted(&token.text, &lower, token.negated, grammar);
             return;
         }
         if let Some(value) = syntax::operator(&token.text, syntax::FULL).filter(|_| !token.negated) {
@@ -389,6 +406,24 @@ impl Query {
         self.add_word(&lower, grammar);
     }
 
+    fn add_quoted(&mut self, original: &str, lower: &str, negated: bool, grammar: &Grammar) {
+        if self.content.is_none()
+            && !negated
+            && self.place.is_none()
+            && lower.contains(['\\', '/'])
+            && let Some(place) = Place::parse(&place::at_home(&lower.replace('/', "\\"), grammar.home.as_deref()))
+        {
+            self.place = Some(place);
+            return;
+        }
+        match (&mut self.content, negated, lower.is_empty()) {
+            (_, _, true) => {}
+            (Some(content), negated, false) => content.add(original, negated),
+            (None, true, false) => self.excluded.push(Finder::new(lower.as_bytes()).into_owned()),
+            (None, false, false) => self.phrases.push(Spelling::new(lower)),
+        }
+    }
+
     fn named(name: &str, rules: &[Rule]) -> Self {
         Self { names: vec![Term::new(name)], rules: rules.to_vec(), ..Self::default() }
     }
@@ -428,6 +463,10 @@ impl Query {
 
     pub(crate) fn place(&self) -> Option<&Place> {
         self.place.as_ref()
+    }
+
+    pub(crate) fn for_contents(&self) -> Self {
+        Self { rules: self.rules.clone(), kept: self.kept.clone(), ..Self::default() }
     }
 
     pub(crate) fn content(&self) -> Option<&ContentQuery> {
