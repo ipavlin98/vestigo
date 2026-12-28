@@ -312,6 +312,18 @@ mod tests {
     }
 
     #[test]
+    fn a_tip_lands_on_its_text_wherever_the_pointer_was() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            for (pointer, text) in (200..400).flat_map(|pointer| (290..300).map(move |text| (pointer, text))) {
+                let placed = point(px(pointer as f32 / scale + 1.0), px(0.0));
+                let desired = point(px(text as f32 / scale), px(0.0));
+                let landed = f32::from(placed.x + gpui::anchored_offset(desired, placed, scale).x) * scale;
+                assert!((landed - text as f32).abs() < 0.01, "at {scale}, pointer {pointer}: {landed}, not {text}");
+            }
+        }
+    }
+
+    #[test]
     fn a_short_text_stays_on_one_line() {
         assert_eq!(lines("readme.md", 20.0), ["readme.md"]);
     }
