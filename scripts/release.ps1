@@ -53,3 +53,29 @@ git push -u origin HEAD
 gh pr create --title "Release $new" --body "Raises the version to $new and moves the notes from ``changes/`` to the changelog. Merging it publishes the release." --label skip-changelog
 gh pr merge --auto --squash
 git switch main
+
+Write-Host 'Waiting for CI and the merge (about 5 minutes)...'
+$deadline = (Get-Date).AddMinutes(30)
+while ($true) {
+    $pull = gh pr view "chore/release-$new" --json state,statusCheckRollup,url | ConvertFrom-Json
+    if ($pull.state -eq 'MERGED') { break }
+    if ($pull.state -eq 'CLOSED') { throw "The release pull request was closed: $($pull.url)" }
+    $failed = @($pull.statusCheckRollup | Where-Object conclusion -in 'FAILURE', 'CANCELLED', 'TIMED_OUT')
+    if ($failed) { throw "CI failed ($($failed.name -join ', ')): $($pull.url)" }
+    if ((Get-Date) -gt $deadline) { throw "The release pull request is still not merged: $($pull.url)" }
+    Start-Sleep -Seconds 15
+}
+git pull --ff-only
+
+$exe = "$PWD\target\debug\vestigo.exe"
+if ((Test-Path $exe) -and (Get-Process vestigo -ErrorAction Ignore)) {
+    Start-Process $exe '--quit'
+    $deadline = (Get-Date).AddSeconds(30)
+    while (Get-Process vestigo -ErrorAction Ignore) {
+        if ((Get-Date) -gt $deadline) { throw 'Vestigo did not quit.' }
+        Start-Sleep -Milliseconds 250
+    }
+}
+cargo build
+Start-Process $exe
+Write-Host "Vestigo $new is running."
