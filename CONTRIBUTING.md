@@ -73,6 +73,9 @@ workflow builds x64, x86 and ARM64, packs the installers and portable zips and p
 changelog section and the list of merged pull requests. `scripts\release.ps1 -Local` only edits the files, so you can
 look at the result first.
 
+After opening the pull request the script waits for the merge, pulls `main`, rebuilds `target\debug\vestigo.exe` and
+restarts Vestigo, so your own copy runs the released version.
+
 The workflow can also be started by hand (*Actions → Release → Run workflow*): it publishes the version that is in
 `Cargo.toml` now. That is how the very first release is made.
 
