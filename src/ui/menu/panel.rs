@@ -3,17 +3,18 @@ use super::super::{
     Back, CONTROL, Confirm, DETAIL_LINE, DETAIL_SIZE, Dismiss, Edge, FILL_GAP, GLYPH, INDENT, INSET, Jump, LABEL_GAP,
     Look as Fill, Mark, NAME_LINE, NAME_SIZE, SelectNext, SelectPrevious, ShowActions, Tip, Under, divider,
     faded_unless_fits, fit_rem, glide_rows, glyph, icon_button, paint_changes, pixel_ratio, scroll_to_span, slot_width,
-    window_shape,
+    window_cut,
 };
 use super::{CONTEXT, MENU_EDGE, Menu, MenuEntry, MenuIcon, MenuItem, ROOT};
 use crate::assets;
-use crate::platform::{IconSource, MenuAt};
+use crate::platform::{self, IconSource, MenuAt};
 use crate::settings::Settings;
 use crate::theme::{BASE_REM, Corners, GRID, Theme, pixels, rem};
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
-    ScrollHandle, SharedString, Stateful, Subscription, Window, div, img, point, prelude::*, px,
+    AnyElement, App, AvailableSpace, Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
+    Render, ScrollHandle, SharedString, Stateful, Subscription, Window, canvas, div, img, point, prelude::*, px, size,
 };
+use std::rc::Rc;
 
 const MIN_WIDTH: f32 = 224.0;
 const MAX_WIDTH: f32 = 384.0;
@@ -95,12 +96,12 @@ impl Panel {
         -f32::from(self.scroll.offset().y) * BASE_REM / f32::from(window.rem_size())
     }
 
-    fn pixels(&self) -> u32 {
+    pub(super) fn pixels(&self) -> u32 {
         (GLYPH * self.ratio).round() as u32
     }
 }
 
-fn request_icons(entries: &[MenuEntry], pixels: u32, cx: &mut Context<Panel>) {
+pub(super) fn request_icons(entries: &[MenuEntry], pixels: u32, cx: &mut App) {
     let keys = entries
         .iter()
         .filter_map(|entry| match entry {
@@ -165,25 +166,42 @@ fn rests(entries: &[MenuEntry], window: &Window) -> Vec<gpui::Pixels> {
     rest_offsets(entries).into_iter().map(|at| pixels(at, window)).collect()
 }
 
+pub(super) fn widest(
+    mut parts: Vec<(&SharedString, f32, f32)>,
+    room: f32,
+    measure: impl Fn(&SharedString, f32) -> f32,
+) -> f32 {
+    let most = |&(label, size, rest): &(&SharedString, f32, f32)| label.chars().count() as f32 * size + rest;
+    parts.sort_by(|left, right| most(right).total_cmp(&most(left)));
+    let mut widest = 0.;
+    for part in parts {
+        if widest > room || most(&part) <= widest {
+            break;
+        }
+        let (label, size, rest) = part;
+        widest = f32::max(widest, measure(label, size) + rest);
+    }
+    widest
+}
+
 fn measure(entries: &[MenuEntry], theme: &Theme, window: &Window) -> (f32, bool) {
     let base = |text: &SharedString, size: f32| {
         f32::from(slot_width(text.clone(), size, theme, window)) * BASE_REM / f32::from(window.rem_size())
     };
     let icon = if has_icons(entries) { GLYPH + LABEL_GAP } else { 0. };
-    let widest = entries
-        .iter()
-        .map(|entry| match entry {
-            MenuEntry::Item(item) => {
-                icon + base(&item.label, NAME_SIZE)
-                    + item.hint.as_ref().map_or(0., |hint| LABEL_GAP + base(hint, DETAIL_SIZE))
-                    + if item.submenu.is_some() { LABEL_GAP + GLYPH } else { 0. }
-            }
-            MenuEntry::Heading { label, button } => {
-                base(label, DETAIL_SIZE) + if button.is_some() { LABEL_GAP + GLYPH } else { 0. }
-            }
-            MenuEntry::Separator => 0.,
-        })
-        .fold(0., f32::max);
+    let room = MAX_WIDTH - 2. * MENU_EDGE;
+    let parts = entries.iter().filter_map(|entry| match entry {
+        MenuEntry::Item(item) => {
+            let hint = item.hint.as_ref().map_or(0., |hint| LABEL_GAP + base(hint, DETAIL_SIZE));
+            let arrow = if item.submenu.is_some() { LABEL_GAP + GLYPH } else { 0. };
+            Some((&item.label, NAME_SIZE, icon + hint + arrow))
+        }
+        MenuEntry::Heading { label, button } => {
+            Some((label, DETAIL_SIZE, if button.is_some() { LABEL_GAP + GLYPH } else { 0. }))
+        }
+        MenuEntry::Separator => None,
+    });
+    let widest = widest(parts.collect(), room, base);
     let width = 2. * MENU_EDGE + widest;
     let width = ((width / GRID).ceil() * GRID).max(MIN_WIDTH);
     (width.min(MAX_WIDTH), width <= MAX_WIDTH)
@@ -193,13 +211,20 @@ impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
         let menu = self.menu.read(cx);
-        let corners = if self.index == ROOT { menu.chrome.corners } else { theme.windows.launcher.corners };
+        let corners = if self.index == ROOT { menu.chrome.corners } else { even(menu.chrome.corners) };
         let seam = match menu.root {
             MenuAt::Search { upward: false, .. } if self.index == ROOT => Some(Edge::Top),
             MenuAt::Search { upward: true, .. } if self.index == ROOT => Some(Edge::Bottom),
             MenuAt::Search { .. } | MenuAt::Cursor | MenuAt::Beside { .. } => None,
         };
-        let panel = window_shape(div(), corners)
+        let index = self.index;
+        let cut = move |window: &Window| {
+            let [top_left, top_right, bottom_right, bottom_left] = platform::menu_corners(index)
+                .unwrap_or_default()
+                .map(|radius| px(radius as f32 / window.scale_factor()));
+            gpui::Corners { top_left, top_right, bottom_right, bottom_left }
+        };
+        let panel = window_cut(div(), cut)
             .relative()
             .size_full()
             .overflow_hidden()
@@ -234,23 +259,23 @@ impl Render for Panel {
         let mark = Mark::default();
         let fill = Fill { radius, color: theme.results.selected };
         let indicator = mark.indicator(fill);
-        let rows = level.entries.iter().enumerate().map(|(row, entry)| match entry {
-            MenuEntry::Item(item) => {
-                let look = Look {
-                    selected: level.selected == Some(row),
-                    icons,
-                    pixels,
-                    replace_small,
-                    area,
-                    fits: self.fits,
-                    radius,
-                };
-                let zone = zone(&self.menu, (depth, row), &level.entries);
-                item_row(zone, row, item, look, &mark, theme, cx)
+        let rows = {
+            let (menu, entries, mark, fits) = (self.menu.clone(), level.entries.clone(), mark.clone(), self.fits);
+            let selected = level.selected;
+            move |row: usize, cx: &App| {
+                let theme = cx.global::<Theme>();
+                match entries.get(row)? {
+                    MenuEntry::Item(item) => {
+                        let selected = selected == Some(row);
+                        let look = Look { selected, icons, pixels, replace_small, area, fits, radius };
+                        Some(item_row(zone(&menu, (depth, row), &entries), row, item, look, &mark, theme, cx))
+                    }
+                    MenuEntry::Heading { label, button } => Some(heading(label.clone(), button.clone(), theme)),
+                    MenuEntry::Separator => Some(separator(theme)),
+                }
             }
-            MenuEntry::Heading { label, button } => heading(label.clone(), button.clone(), theme),
-            MenuEntry::Separator => separator(theme),
-        });
+        };
+        let list = visible_rows(level.entries.clone(), rows);
         let reveal = level.selected.filter(|_| depth == menu.active).map(|row| row_span(&level.entries, row));
         panel
             .child(
@@ -264,21 +289,45 @@ impl Render for Panel {
                     .child(glide_rows(ROWS_ID, self.scroll.clone(), rests(&level.entries, window)))
                     .child(scroll_to_span(REVEAL_ID, self.scroll.clone(), reveal, menu.reveal))
                     .child(indicator)
-                    .child(
-                        div()
-                            .id(ROWS_ID)
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .p(rem(FILL_GAP))
-                            .flex()
-                            .flex_col()
-                            .gap(rem(FILL_GAP))
-                            .children(rows),
-                    ),
+                    .child(div().id(ROWS_ID).size_full().overflow_y_scroll().track_scroll(&self.scroll).child(list)),
             )
             .children(seam.map(|edge| divider(edge, theme.launcher.divider)))
     }
+}
+
+fn visible_rows(entries: Rc<Vec<MenuEntry>>, row: impl Fn(usize, &App) -> Option<AnyElement> + 'static) -> Div {
+    let height = row_top(&entries, entries.len());
+    let rows = canvas(
+        move |bounds, window, cx| {
+            let shown = window.content_mask().bounds;
+            let gap = pixels(FILL_GAP, window);
+            let width = bounds.size.width - gap * 2.;
+            let mut rows = Vec::new();
+            let mut top = bounds.top() + gap;
+            for (index, entry) in entries.iter().enumerate() {
+                let tall = pixels(self::height(entry), window);
+                if top > shown.bottom() {
+                    break;
+                }
+                if top + tall + gap >= shown.top()
+                    && let Some(element) = row(index, cx)
+                {
+                    let mut element = div().w(width).h(tall).child(element).into_any_element();
+                    let space = size(AvailableSpace::Definite(width), AvailableSpace::Definite(tall));
+                    element.prepaint_as_root(point(bounds.left() + gap, top), space, window, cx);
+                    rows.push(element);
+                }
+                top += tall + gap;
+            }
+            rows
+        },
+        |_, rows, window, cx| {
+            for mut row in rows {
+                row.paint(window, cx);
+            }
+        },
+    );
+    div().w_full().h(rem(height)).child(rows.size_full())
 }
 
 fn typed_letter(event: &KeyDownEvent) -> Option<char> {
@@ -300,6 +349,11 @@ struct Look {
     area: Bounds<gpui::Pixels>,
     fits: bool,
     radius: f32,
+}
+
+pub(super) fn even(corners: Corners) -> Corners {
+    let radius = corners.all().into_iter().fold(0., f32::max);
+    Corners { top_left: radius, top_right: radius, bottom_right: radius, bottom_left: radius }
 }
 
 pub(super) fn row_radius(corners: Corners, plain: f32) -> f32 {

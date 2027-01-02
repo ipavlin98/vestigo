@@ -1,12 +1,19 @@
+mod joint;
+
 use super::floating::Floating;
+use super::shadow::{Piece, Union};
 use super::{REGION, Shape, bring_to_front, cursor, on_screen, ours, outer, physical, prompt, scale, work_area};
 use crate::theme::{Chrome, zoom_at};
+use gpui::Hsla;
+use joint::{Group, Member, arrange};
 use parking_lot::Mutex;
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromRect};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisible, SetForegroundWindow};
+
+pub(super) use joint::Notch;
 
 const AIM_TRAIL: Duration = Duration::from_millis(100);
 const AIM_ARRIVAL: Duration = Duration::from_millis(600);
@@ -18,6 +25,7 @@ pub(crate) struct MenuSpot {
     pub(crate) heights: Vec<f32>,
     pub(crate) zoom: f32,
     pub(crate) chrome: Chrome,
+    pub(crate) fill: Hsla,
     pub(crate) at: MenuAt,
 }
 
@@ -39,10 +47,11 @@ struct Spot {
     rect: RECT,
     ratio: f32,
     hanging: Option<Hanging>,
+    leftward: bool,
 }
 
 struct Hanging {
-    shade: Shape,
+    shade: Member,
     strip: RECT,
 }
 
@@ -50,10 +59,33 @@ struct Panel {
     floating: Floating,
     rect: RECT,
     ratio: f32,
+    chrome: Chrome,
+    fill: Hsla,
+    shade: Option<Member>,
+    leftward: bool,
+    radii: [i32; 4],
+}
+
+impl Panel {
+    fn member(&self) -> Member {
+        let own = Shape::new(self.rect, self.chrome.corners, self.ratio);
+        self.shade.unwrap_or(Member { shape: own, held: [false; 4] })
+    }
+
+    fn outlined(&self, member: &Member) -> Shape {
+        let Shape { rect, mut radii } = Shape::new(self.rect, self.chrome.corners, self.ratio);
+        for (own, (joined, held)) in radii.iter_mut().zip(member.shape.radii.into_iter().zip(member.held)) {
+            if !held {
+                *own = joined;
+            }
+        }
+        Shape { rect, radii }
+    }
 }
 
 thread_local! {
     static PANELS: RefCell<Vec<Option<Panel>>> = const { RefCell::new(Vec::new()) };
+    static CORNERS: RefCell<Vec<[i32; 4]>> = const { RefCell::new(Vec::new()) };
     static ANCHOR: Cell<Option<POINT>> = const { Cell::new(None) };
     static STRIP: Cell<Option<RECT>> = const { Cell::new(None) };
     static PREVIOUS: Cell<Option<HWND>> = const { Cell::new(None) };
@@ -70,7 +102,16 @@ pub(crate) fn attach_menu(window: &gpui::Window, panel: usize, activates: bool, 
             panels.resize_with(panel + 1, || None);
         }
         if let Some(slot) = panels.get_mut(panel) {
-            *slot = Some(Panel { floating, rect: RECT::default(), ratio: 1.0 });
+            *slot = Some(Panel {
+                floating,
+                rect: RECT::default(),
+                ratio: 1.0,
+                chrome: Chrome::default(),
+                fill: Hsla::default(),
+                shade: None,
+                leftward: false,
+                radii: [0; 4],
+            });
         }
     });
 }
@@ -79,9 +120,9 @@ pub(super) fn is_menu(hwnd: HWND) -> bool {
     WINDOWS.lock().contains(&(hwnd.0 as isize))
 }
 
-pub(crate) fn place_menu(panel: usize, spot: MenuSpot, replaced: Option<usize>) -> bool {
+pub(crate) fn place_menu(panel: usize, spot: MenuSpot, chain: &[usize]) -> bool {
     prompt::placed();
-    let Some(Spot { rect, ratio, hanging }) = spot_rect(&spot) else { return false };
+    let Some(Spot { rect, ratio, hanging, leftward }) = spot_rect(&spot) else { return false };
     let root = match spot.at {
         MenuAt::Cursor | MenuAt::Search { .. } => true,
         MenuAt::Beside { .. } => false,
@@ -96,13 +137,23 @@ pub(crate) fn place_menu(panel: usize, spot: MenuSpot, replaced: Option<usize>) 
         if first {
             PREVIOUS.set(Some(unsafe { GetForegroundWindow() }));
         }
-        target.floating.place(rect, ratio, &spot.chrome, hanging.map(|hanging| hanging.shade));
-        target.rect = rect;
-        target.ratio = ratio;
+        (target.rect, target.ratio, target.leftward) = (rect, ratio, leftward);
+        (target.chrome, target.fill) = (spot.chrome, spot.fill);
+        target.shade = hanging.map(|hanging| hanging.shade);
         placed = Some((target.floating.hwnd(), first));
-        if let Some(Some(old)) = replaced.filter(|&old| old != panel).and_then(|old| panels.get(old)) {
-            old.floating.hide();
+        let layout = Layout::of(panels, chain);
+        layout.publish(panels);
+        layout.prepare(panels);
+        if let Some(Some(target)) = panels.get_mut(panel) {
+            let shape = layout.outline(panel, target);
+            target.floating.stand(shape, ratio, &target.chrome);
+            target.radii = shape.radii;
         }
+        layout.reshape(panels);
+        if let Some(Some(target)) = panels.get(panel) {
+            target.floating.reveal();
+        }
+        layout.finish(panels);
     });
     match placed {
         Some((hwnd, true)) => bring_to_front(hwnd),
@@ -111,14 +162,112 @@ pub(crate) fn place_menu(panel: usize, spot: MenuSpot, replaced: Option<usize>) 
     }
 }
 
-pub(crate) fn hide_menus(panels: &[usize]) {
-    PANELS.with_borrow(|all| {
-        for panel in panels {
-            if let Some(Some(panel)) = all.get(*panel) {
+struct Layout {
+    chain: Vec<usize>,
+    members: Vec<Member>,
+    groups: Vec<Group>,
+}
+
+impl Layout {
+    fn of(panels: &[Option<Panel>], chain: &[usize]) -> Self {
+        let placed = chain.iter().filter_map(|&index| Some((index, panels.get(index)?.as_ref()?.member())));
+        let (chain, mut members): (Vec<usize>, Vec<Member>) = placed.unzip();
+        let groups = arrange(&mut members);
+        Self { chain, members, groups }
+    }
+
+    fn outline(&self, index: usize, panel: &Panel) -> Shape {
+        let place = self.chain.iter().position(|&at| at == index);
+        let member = place.and_then(|place| self.members.get(place)).copied();
+        panel.outlined(&member.unwrap_or_else(|| panel.member()))
+    }
+
+    fn publish(&self, panels: &[Option<Panel>]) {
+        CORNERS.with_borrow_mut(|corners| {
+            corners.resize(panels.len(), [0; 4]);
+            for &index in &self.chain {
+                if let (Some(corners), Some(Some(panel))) = (corners.get_mut(index), panels.get(index)) {
+                    *corners = self.outline(index, panel).radii;
+                }
+            }
+        });
+    }
+
+    fn leader(&self, group: &Group) -> Option<usize> {
+        self.chain.get(*group.members.first()?).copied()
+    }
+
+    fn prepare(&self, panels: &mut [Option<Panel>]) {
+        for group in &self.groups {
+            let union = self.union(group, panels);
+            let leader = self.leader(group).and_then(|index| panels.get_mut(index));
+            if let (Some(union), Some(Some(panel))) = (union, leader) {
+                panel.floating.prepare_shadow(union, panel.ratio);
+            }
+        }
+    }
+
+    fn reshape(&self, panels: &mut [Option<Panel>]) {
+        for &index in &self.chain {
+            let Some(Some(panel)) = panels.get_mut(index) else { continue };
+            let shape = self.outline(index, panel);
+            if panel.radii != shape.radii {
+                panel.radii = shape.radii;
+                panel.floating.reshape(shape, panel.chrome.frost() * panel.ratio);
+            }
+        }
+    }
+
+    fn finish(&self, panels: &mut [Option<Panel>]) {
+        let leaders: Vec<usize> = self.groups.iter().filter_map(|group| self.leader(group)).collect();
+        for (index, panel) in panels.iter_mut().enumerate() {
+            let Some(panel) = panel else { continue };
+            if leaders.contains(&index) {
+                panel.floating.show_shadow();
+            } else if self.chain.contains(&index) {
+                panel.floating.drop_shadow();
+            } else if panel.floating.visible() {
                 panel.floating.hide();
             }
         }
+    }
+
+    fn union(&self, group: &Group, panels: &[Option<Panel>]) -> Option<Union> {
+        let held = group.members.iter().filter_map(|&member| {
+            let panel = panels.get(*self.chain.get(member)?)?.as_ref()?;
+            Some((panel, self.members.get(member)?.shape))
+        });
+        let held: Vec<(&Panel, Shape)> = held.collect();
+        let (first, _) = held.first()?;
+        let shadows = held.iter().map(|(panel, _)| &panel.chrome.shadow);
+        Some(Union {
+            layers: shadows.into_iter().find(|layers| !layers.is_empty()).cloned().unwrap_or_default(),
+            pieces: held
+                .iter()
+                .map(|&(panel, shape)| Piece { shape, casts: !panel.chrome.shadow.is_empty() })
+                .collect(),
+            notches: group.notches.clone(),
+            ink: first.fill.opacity(first.chrome.opacity),
+        })
+    }
+}
+
+pub(crate) fn menu_corners(panel: usize) -> Option<[i32; 4]> {
+    CORNERS.with_borrow(|corners| corners.get(panel).copied())
+}
+
+pub(crate) fn keep_menus(chain: &[usize]) {
+    PANELS.with_borrow_mut(|panels| {
+        let layout = Layout::of(panels, chain);
+        layout.publish(panels);
+        layout.prepare(panels);
+        layout.reshape(panels);
+        layout.finish(panels);
     });
+}
+
+pub(crate) fn skip_placing() {
+    prompt::placed();
 }
 
 pub(crate) fn close_menu(restore: bool) {
@@ -226,7 +375,7 @@ fn spot_rect(spot: &MenuSpot) -> Option<Spot> {
             let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
             let ratio = ratio(scale(monitor), spot.zoom);
             let work = work_area(monitor);
-            Some(Spot { rect: at_point(point, work, size(spot, ratio, work)), ratio, hanging: None })
+            Some(Spot { rect: at_point(point, work, size(spot, ratio, work)), ratio, hanging: None, leftward: false })
         }
         MenuAt::Search { strip: [left, right], top, bottom, upward, .. } => {
             let search = ours()?;
@@ -240,23 +389,26 @@ fn spot_rect(spot: &MenuSpot) -> Option<Spot> {
             let room = if upward { span[0] - work.top } else { work.bottom - span[1] };
             let rect = hanging(span, panel, upward, work, fitting(&spot.heights, ratio, room));
             let own = Shape::new(rect, spot.chrome.corners, ratio).radii;
-            let shade = joined(panel, region.radii, rect, own, upward);
+            let shape = joined(panel, region.radii, rect, own, upward);
+            let shade = Member { shape, held: [!upward, !upward, upward, upward] };
             let strip = RECT {
                 left: window.left + physical(left, ratio),
                 top: span[0],
                 right: window.left + physical(right, ratio),
                 bottom: span[1],
             };
-            Some(Spot { rect, ratio, hanging: Some(Hanging { shade, strip }) })
+            Some(Spot { rect, ratio, hanging: Some(Hanging { shade, strip }), leftward: false })
         }
         MenuAt::Beside { panel, top } => {
-            let (parent, parent_ratio) =
-                PANELS.with_borrow(|panels| panels.get(panel)?.as_ref().map(|panel| (panel.rect, panel.ratio)))?;
+            let (parent, parent_ratio, onward) = PANELS.with_borrow(|panels| {
+                panels.get(panel)?.as_ref().map(|panel| (panel.rect, panel.ratio, panel.leftward))
+            })?;
             let monitor = unsafe { MonitorFromRect(&parent, MONITOR_DEFAULTTONEAREST) };
             let ratio = ratio(scale(monitor), spot.zoom);
             let row = parent.top + physical(top, parent_ratio);
             let work = work_area(monitor);
-            Some(Spot { rect: beside(parent, row, work, size(spot, ratio, work)), ratio, hanging: None })
+            let rect = beside(parent, row, work, size(spot, ratio, work), onward);
+            Some(Spot { rect, ratio, hanging: None, leftward: rect.left < parent.left })
         }
     }
 }
@@ -307,10 +459,12 @@ fn joined(
     }
 }
 
-fn beside(parent: RECT, top: i32, work: RECT, [width, height]: [i32; 2]) -> RECT {
+fn beside(parent: RECT, top: i32, work: RECT, [width, height]: [i32; 2], leftward: bool) -> RECT {
     let right = parent.right;
     let left = parent.left - width;
-    let x = if right + width <= work.right || left < work.left { right } else { left };
+    let (fits_right, fits_left) = (right + width <= work.right, left >= work.left);
+    let goes_left = if leftward { fits_left || !fits_right } else { fits_left && !fits_right };
+    let x = if goes_left { left } else { right };
     fitted(x, top, work, [width, height])
 }
 
@@ -469,12 +623,20 @@ mod tests {
     #[test]
     fn a_submenu_lines_up_with_its_row_right_of_the_parent() {
         let parent = RECT { left: 100, top: 100, right: 400, bottom: 500 };
-        assert_eq!(beside(parent, 180, WORK, [200, 300]), RECT { left: 400, top: 180, right: 600, bottom: 480 });
+        assert_eq!(beside(parent, 180, WORK, [200, 300], false), RECT { left: 400, top: 180, right: 600, bottom: 480 });
     }
 
     #[test]
     fn a_submenu_flips_left_and_rises_when_the_screen_ends() {
         let parent = RECT { left: 600, top: 100, right: 900, bottom: 700 };
-        assert_eq!(beside(parent, 600, WORK, [200, 300]), RECT { left: 400, top: 500, right: 600, bottom: 800 });
+        assert_eq!(beside(parent, 600, WORK, [200, 300], false), RECT { left: 400, top: 500, right: 600, bottom: 800 });
+    }
+    #[test]
+    fn submenus_keep_going_the_way_the_first_one_went() {
+        let parent = RECT { left: 400, top: 100, right: 600, bottom: 500 };
+        let onward = |leftward: bool| beside(parent, 180, WORK, [200, 300], leftward).left;
+        assert_eq!((onward(true), onward(false)), (200, 600));
+        let near_left = RECT { left: 100, top: 100, right: 300, bottom: 500 };
+        assert_eq!(beside(near_left, 180, WORK, [200, 300], true).left, 300, "no room left: back to the right");
     }
 }

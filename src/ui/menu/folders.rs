@@ -1,6 +1,7 @@
 use super::{Choose, MenuEntry, MenuIcon, MenuItem};
 use crate::assets;
 use crate::i18n::{Language, Strings};
+use crate::platform::{self, Reach};
 use crate::settings::{self, Favorite, Settings, Visit};
 use gpui::{App, AppContext, BorrowAppContext, Task};
 use std::cmp::Reverse;
@@ -69,6 +70,7 @@ fn folder(label: String, path: &str, go: &Go) -> MenuItem {
     MenuItem::new(label, MenuIcon::Path { path: path.to_owned(), dir: true })
         .on_choose(move |cx| go(chosen.clone(), true, cx))
         .submenu(move |cx| contents(listed.clone(), inner.clone(), cx))
+        .eager(platform::reach(path) == Reach::Quick)
 }
 
 fn contents(folder_path: String, go: Go, cx: &mut App) -> Task<Vec<MenuEntry>> {

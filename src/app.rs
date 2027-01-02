@@ -434,6 +434,10 @@ impl Shell {
         if changes.full_text {
             self.index.full_text(settings.index.full_text);
         }
+        if changes.folder_sizes {
+            self.index.measure_folders(settings.index.folder_sizes);
+            self.index_changed(cx);
+        }
         if changes.ranking {
             self.index.rank(ranking(&settings));
             ui::refresh_recency(cx);

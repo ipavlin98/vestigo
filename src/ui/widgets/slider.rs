@@ -70,8 +70,6 @@ pub(crate) fn slider(
             div()
                 .flex_none()
                 .w(rem(VALUE_WIDTH))
-                .flex()
-                .justify_end()
                 .text_size(rem(DETAIL_SIZE))
                 .line_height(rem(DETAIL_LINE))
                 .text_color(theme.settings.value)

@@ -9,25 +9,33 @@ use super::{
 use crate::platform::{self, MenuAt, MenuSpot, PointerMove};
 use crate::theme::{Chrome, Theme};
 pub(crate) use folders::{Go, favorite_entries, folder_entries, nothing, recent_folders};
+use futures::FutureExt;
+use futures::future::{LocalBoxFuture, Shared};
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, Global, RenderImage, SharedString, Subscription, Task, WindowHandle,
 };
 use panel::Panel;
+use rustc_hash::FxHashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const CONTEXT: &str = "Menu";
 const ROOT: usize = 0;
-const WARM_PANELS: usize = 4;
+const WARM_PANELS: usize = 5;
+const WARM_ROWS: usize = 16;
+const WARM_NEAR: usize = 4;
+const SLOW: Duration = Duration::from_millis(16);
 const MAX_DEPTH: usize = 8;
-const HOVER_DWELL: Duration = Duration::from_millis(40);
 const AIM_DELAY: Duration = Duration::from_millis(80);
 const REST_DELAY: Duration = Duration::from_millis(200);
 const PAGE: usize = 8;
 const MENU_EDGE: f32 = FILL_GAP + INDENT;
 
 pub(crate) type Choose = Rc<dyn Fn(&mut App)>;
+type Entries = Rc<Vec<MenuEntry>>;
+type Ready = Shared<LocalBoxFuture<'static, Entries>>;
 type Expand = Rc<dyn Fn(&mut App) -> Task<Vec<MenuEntry>>>;
 
 #[derive(Clone)]
@@ -45,11 +53,12 @@ pub(crate) struct MenuItem {
     hint: Option<SharedString>,
     choose: Option<Choose>,
     submenu: Option<Expand>,
+    eager: bool,
 }
 
 impl MenuItem {
     pub(crate) fn new(label: impl Into<SharedString>, icon: MenuIcon) -> Self {
-        Self { label: label.into(), icon, hint: None, choose: None, submenu: None }
+        Self { label: label.into(), icon, hint: None, choose: None, submenu: None, eager: false }
     }
 
     pub(crate) fn hint(mut self, hint: impl Into<SharedString>) -> Self {
@@ -64,6 +73,11 @@ impl MenuItem {
 
     pub(crate) fn submenu(mut self, expand: impl Fn(&mut App) -> Task<Vec<MenuEntry>> + 'static) -> Self {
         self.submenu = Some(Rc::new(expand));
+        self
+    }
+
+    pub(crate) fn eager(mut self, eager: bool) -> Self {
+        self.eager = eager;
         self
     }
 
@@ -109,7 +123,9 @@ enum Driver {
 }
 
 struct Level {
-    entries: Vec<MenuEntry>,
+    serial: u64,
+    entries: Entries,
+    ready: FxHashMap<usize, Ready>,
     selected: Option<usize>,
     parent: Option<usize>,
     panel: usize,
@@ -160,6 +176,7 @@ impl Level {
 pub(crate) struct Menu {
     panels: Vec<WindowHandle<Panel>>,
     levels: Vec<Level>,
+    serial: u64,
     active: usize,
     reveal: usize,
     pending: Option<Task<()>>,
@@ -173,14 +190,15 @@ struct Toggled;
 
 impl EventEmitter<Toggled> for Menu {}
 
-struct Shared(Entity<Menu>);
+struct Opened(Entity<Menu>);
 
-impl Global for Shared {}
+impl Global for Opened {}
 
 pub(crate) fn start(cx: &mut App) {
     let menu = cx.new(|_| Menu {
         panels: Vec::new(),
         levels: Vec::new(),
+        serial: 0,
         active: ROOT,
         reveal: 0,
         pending: None,
@@ -189,7 +207,7 @@ pub(crate) fn start(cx: &mut App) {
         chrome: Chrome::default(),
         driver: Driver::Pointer,
     });
-    cx.set_global(Shared(menu.clone()));
+    cx.set_global(Opened(menu.clone()));
     for index in 0..WARM_PANELS {
         let Some(handle) = open_panel(menu.clone(), index, cx) else { break };
         menu.update(cx, |menu, _| menu.panels.push(handle));
@@ -230,19 +248,19 @@ pub(crate) fn open(entries: Vec<MenuEntry>, cx: &mut App) {
 }
 
 pub(crate) fn open_at(entries: Vec<MenuEntry>, at: MenuAt, chrome: Chrome, cx: &mut App) {
-    let Some(menu) = cx.try_global::<Shared>().map(|shared| shared.0.clone()) else { return };
+    let Some(menu) = cx.try_global::<Opened>().map(|shared| shared.0.clone()) else { return };
     menu.update(cx, |menu, cx| menu.open_root(entries, at, chrome, cx));
 }
 
 pub(crate) fn shown_at(at: MenuAt, cx: &App) -> bool {
-    cx.try_global::<Shared>().is_some_and(|shared| {
+    cx.try_global::<Opened>().is_some_and(|shared| {
         let menu = shared.0.read(cx);
         !menu.levels.is_empty() && menu.root == at
     })
 }
 
 pub(crate) fn close_search(cx: &mut App) {
-    let Some(menu) = cx.try_global::<Shared>().map(|shared| shared.0.clone()) else { return };
+    let Some(menu) = cx.try_global::<Opened>().map(|shared| shared.0.clone()) else { return };
     menu.update(cx, |menu, cx| match menu.root {
         MenuAt::Search { .. } => menu.close(true, None, cx),
         MenuAt::Cursor | MenuAt::Beside { .. } => {}
@@ -253,7 +271,7 @@ pub(crate) fn follow<T: 'static>(
     cx: &mut Context<T>,
     toggled: impl Fn(&mut T, &mut Context<T>) + 'static,
 ) -> Option<Subscription> {
-    let menu = cx.try_global::<Shared>()?.0.clone();
+    let menu = cx.try_global::<Opened>()?.0.clone();
     Some(cx.subscribe(&menu, move |this, _, _: &Toggled, cx| toggled(this, cx)))
 }
 
@@ -330,16 +348,59 @@ impl Menu {
         self.root = at;
         self.chrome = chrome;
         cx.emit(Toggled);
-        let shown: Vec<usize> = self.levels.drain(..).map(|level| level.panel).filter(|&panel| panel != ROOT).collect();
+        self.levels.clear();
         self.pending = None;
         self.waiting = None;
         self.driver = Driver::Pointer;
         self.active = ROOT;
-        self.levels.push(Level { entries, selected: None, parent: None, panel: ROOT });
-        self.show(ROOT, None, shown, cx);
+        self.push(Rc::new(entries), None, ROOT, cx);
+        self.show(ROOT, cx);
     }
 
-    fn show(&mut self, depth: usize, replaced: Option<usize>, hidden: Vec<usize>, cx: &mut Context<Self>) {
+    fn push(&mut self, entries: Entries, parent: Option<usize>, panel: usize, cx: &mut Context<Self>) {
+        self.serial += 1;
+        let ready = FxHashMap::default();
+        self.levels.push(Level { serial: self.serial, entries, ready, selected: None, parent, panel });
+        self.warm(self.levels.len() - 1, 0..WARM_ROWS, cx);
+    }
+
+    fn warm(&mut self, depth: usize, rows: Range<usize>, cx: &mut Context<Self>) {
+        for row in rows {
+            let Some(level) = self.levels.get(depth) else { return };
+            if level.item(row).is_some_and(|item| item.eager) && !level.ready.contains_key(&row) {
+                let Some(entries) = self.contents(depth, row, cx) else { return };
+                cx.spawn(async move |this, cx| {
+                    let entries = entries.await;
+                    let _ = this.update(cx, |menu, cx| menu.warm_icons(&entries, cx));
+                })
+                .detach();
+            }
+        }
+    }
+
+    fn warm_icons(&self, entries: &[MenuEntry], cx: &mut App) {
+        let pixels = self.panels.first().and_then(|panel| panel.read(cx).ok()).map(Panel::pixels);
+        if let Some(pixels) = pixels {
+            panel::request_icons(entries.get(..entries.len().min(WARM_ROWS)).unwrap_or_default(), pixels, cx);
+        }
+    }
+
+    fn contents(&mut self, depth: usize, row: usize, cx: &mut Context<Self>) -> Option<Ready> {
+        if depth + 1 >= MAX_DEPTH {
+            return None;
+        }
+        let level = self.levels.get(depth)?;
+        if let Some(ready) = level.ready.get(&row) {
+            return Some(ready.clone());
+        }
+        let expand = level.item(row)?.submenu.clone()?;
+        let ready = expand(cx).map(Rc::new).boxed_local().shared();
+        self.levels.get_mut(depth)?.ready.insert(row, ready.clone());
+        Some(ready)
+    }
+
+    fn show(&mut self, depth: usize, cx: &mut Context<Self>) {
+        let started = Instant::now();
         let Some(level) = self.levels.get(depth) else { return };
         let Some(handle) = self.panels.get(level.panel).copied() else { return };
         let entries = level.entries.clone();
@@ -353,18 +414,33 @@ impl Menu {
                 let row = panel::row_top(&parent.entries, level.parent.unwrap_or_default());
                 (
                     MenuAt::Beside { panel: parent.panel, top: row - scrolled.unwrap_or_default() - FILL_GAP },
-                    cx.global::<Theme>().windows.launcher.clone(),
+                    Chrome {
+                        corners: panel::even(self.chrome.corners),
+                        shadow: cx.global::<Theme>().windows.launcher.shadow.clone(),
+                        ..self.chrome
+                    },
                 )
             }
             None => (self.root, self.chrome.clone()),
         };
-        let spot = MenuSpot { width, heights, zoom: zoom(cx), chrome, at };
+        let serial = level.serial;
+        let chain: Vec<usize> = self.levels.iter().take(depth + 1).map(|level| level.panel).collect();
+        let spot =
+            MenuSpot { width, heights, zoom: zoom(cx), chrome, fill: cx.global::<Theme>().launcher.background, at };
         let panel = level.panel;
         cx.notify();
         platform::note_placing();
         cx.spawn(async move |this, cx| {
-            let shown = platform::place_menu(panel, spot, replaced);
-            platform::hide_menus(&hidden);
+            let current =
+                this.read_with(cx, |menu, _| menu.levels.get(depth).is_some_and(|level| level.serial == serial));
+            if !current.unwrap_or(false) {
+                platform::skip_placing();
+                return;
+            }
+            let shown = platform::place_menu(panel, spot, &chain);
+            if started.elapsed() > SLOW {
+                log::info!("A menu of {} rows took {:?} to show", entries.len(), started.elapsed());
+            }
             if !shown {
                 let _ = this.update(cx, |menu, cx| menu.close(false, None, cx));
             }
@@ -378,10 +454,15 @@ impl Menu {
         if self.levels.len() <= keep {
             return;
         }
-        let hidden: Vec<usize> = self.levels.drain(keep..).map(|level| level.panel).collect();
+        self.levels.truncate(keep);
+        let chain: Vec<usize> = self.levels.iter().map(|level| level.panel).collect();
         self.active = self.active.min(keep.saturating_sub(1));
         cx.notify();
-        cx.spawn(async move |_, _| platform::hide_menus(&hidden)).detach();
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |_, cx| cx.notify());
+            platform::keep_menus(&chain);
+        })
+        .detach();
     }
 
     fn close(&mut self, restore: bool, choose: Option<Choose>, cx: &mut Context<Self>) {
@@ -474,7 +555,8 @@ impl Menu {
         if below.is_some_and(|below| below.parent == Some(row)) {
             self.pending = None;
         } else if changed || (self.pending.is_none() && (opens || below.is_some())) {
-            self.expand(depth, row, false, HOVER_DWELL, cx);
+            self.expand(depth, row, false, cx);
+            self.warm(depth, row.saturating_sub(WARM_NEAR)..row + WARM_NEAR + 1, cx);
         }
     }
 
@@ -488,13 +570,13 @@ impl Menu {
                 }
                 self.active = depth;
                 cx.notify();
-                self.expand(depth, row, true, Duration::ZERO, cx);
+                self.expand(depth, row, true, cx);
             }
             Activation::Nothing => {}
         }
     }
 
-    fn expand(&mut self, depth: usize, row: usize, keyboard: bool, delay: Duration, cx: &mut Context<Self>) {
+    fn expand(&mut self, depth: usize, row: usize, keyboard: bool, cx: &mut Context<Self>) {
         if self.levels.get(depth + 1).is_some_and(|below| below.parent == Some(row)) {
             self.pending = None;
             if keyboard {
@@ -502,22 +584,17 @@ impl Menu {
             }
             return;
         }
-        let expand = self.levels.get(depth).and_then(|level| level.item(row)).and_then(|item| item.submenu.clone());
-        let entries = expand.filter(|_| depth + 1 < MAX_DEPTH).map(|expand| expand(cx));
-        let started = Instant::now();
+        let Some(ready) = self.contents(depth, row, cx) else {
+            self.collapse(depth + 1, cx);
+            return;
+        };
         self.pending = Some(cx.spawn(async move |this, cx| {
-            let entries = match entries {
-                Some(entries) => entries.await,
-                None => Vec::new(),
-            };
-            if let Some(rest) = delay.checked_sub(started.elapsed()).filter(|rest| !rest.is_zero()) {
-                cx.background_executor().timer(rest).await;
-            }
+            let entries = ready.await;
             let _ = this.update(cx, |menu, cx| menu.attach(depth, row, entries, keyboard, cx));
         }));
     }
 
-    fn attach(&mut self, depth: usize, row: usize, entries: Vec<MenuEntry>, keyboard: bool, cx: &mut Context<Self>) {
+    fn attach(&mut self, depth: usize, row: usize, entries: Entries, keyboard: bool, cx: &mut Context<Self>) {
         if self.levels.get(depth).and_then(|level| level.selected) != Some(row) {
             return;
         }
@@ -529,18 +606,16 @@ impl Menu {
             self.grow(depth, row, entries, keyboard, cx);
             return;
         };
-        let replaced = self.levels.get(depth + 1).map(|level| level.panel);
-        let hidden: Vec<usize> = self.levels.iter().skip(depth + 2).map(|level| level.panel).collect();
         self.levels.truncate(depth + 1);
-        self.levels.push(Level { entries, selected: None, parent: Some(row), panel });
+        self.push(entries, Some(row), panel, cx);
         self.active = self.active.min(depth);
         if keyboard {
             self.enter(depth + 1, cx);
         }
-        self.show(depth + 1, replaced, hidden, cx);
+        self.show(depth + 1, cx);
     }
 
-    fn grow(&mut self, depth: usize, row: usize, entries: Vec<MenuEntry>, keyboard: bool, cx: &mut Context<Self>) {
+    fn grow(&mut self, depth: usize, row: usize, entries: Entries, keyboard: bool, cx: &mut Context<Self>) {
         let index = self.panels.len();
         self.pending = Some(cx.spawn(async move |this, cx| {
             let Some(handle) = cx.update(|cx| open_panel(this.upgrade()?, index, cx)) else { return };
@@ -608,7 +683,7 @@ impl Menu {
         let depth = self.active;
         let Some(row) = self.levels.get(depth).and_then(|level| level.selected) else { return };
         if self.levels.get(depth).and_then(|level| level.item(row)).is_some_and(|item| item.submenu.is_some()) {
-            self.expand(depth, row, true, Duration::ZERO, cx);
+            self.expand(depth, row, true, cx);
         }
     }
 
@@ -653,7 +728,7 @@ mod tests {
     }
 
     fn level(entries: Vec<MenuEntry>, selected: Option<usize>) -> Level {
-        Level { entries, selected, parent: None, panel: ROOT }
+        Level { serial: 0, entries: Rc::new(entries), ready: FxHashMap::default(), selected, parent: None, panel: ROOT }
     }
 
     fn enabled() -> MenuEntry {
@@ -748,5 +823,21 @@ mod tests {
     fn a_level_without_enabled_rows_selects_nothing() {
         assert_eq!(level(vec![disabled(), MenuEntry::Separator], None).next(1), None);
         assert_eq!(level(Vec::new(), None).next(-1), None);
+    }
+
+    #[test]
+    fn the_widest_row_is_found_without_measuring_short_ones() {
+        let labels: Vec<SharedString> = ["ab", "abcdefghij", "a", "abcdefgh"].map(SharedString::from).into();
+        let measured = std::cell::Cell::new(0);
+        let width = |room: f32| {
+            measured.set(0);
+            let parts = labels.iter().map(|label| (label, 10.0, 4.0)).collect();
+            panel::widest(parts, room, |label, size| {
+                measured.set(measured.get() + 1);
+                label.len() as f32 * size / 2.0
+            })
+        };
+        assert_eq!((width(1000.0), measured.get()), (54.0, 2));
+        assert_eq!((width(30.0), measured.get()), (54.0, 1), "past the limit the rest doesn't matter");
     }
 }

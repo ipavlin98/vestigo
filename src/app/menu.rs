@@ -48,7 +48,7 @@ pub(super) fn open(host: Option<Host>, current: Option<String>, hidden_shown: bo
 
 fn listed(label: &'static str, glyph: &'static str, paths: Folders, go: &Go, strings: &'static Strings) -> MenuItem {
     let go = go.clone();
-    MenuItem::new(label, MenuIcon::Glyph(glyph)).submenu(move |cx| {
+    MenuItem::new(label, MenuIcon::Glyph(glyph)).eager(true).submenu(move |cx| {
         let (paths, go) = (paths.clone(), go.clone());
         cx.spawn(async move |_| {
             let paths = paths.await;
@@ -88,13 +88,14 @@ fn folder_tools(
     let rest: Vec<CommandSpec> =
         settings.commands.iter().filter(usable).filter(|command| !pinned(command)).cloned().collect();
     if !rest.is_empty() {
-        let all = MenuItem::new(strings.menu_commands, MenuIcon::Glyph(assets::ACTION)).submenu(move |_| {
-            let entries = rest
-                .iter()
-                .map(|spec| MenuEntry::Item(command(spec.clone(), subject.clone(), host, strings)))
-                .collect();
-            Task::ready(entries)
-        });
+        let all =
+            MenuItem::new(strings.menu_commands, MenuIcon::Glyph(assets::ACTION)).eager(true).submenu(move |_| {
+                let entries = rest
+                    .iter()
+                    .map(|spec| MenuEntry::Item(command(spec.clone(), subject.clone(), host, strings)))
+                    .collect();
+                Task::ready(entries)
+            });
         entries.push(MenuEntry::Item(all));
     }
     entries

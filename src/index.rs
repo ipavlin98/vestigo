@@ -8,6 +8,7 @@ mod extra;
 mod facets;
 mod lookup;
 mod ntfs;
+mod order;
 #[cfg(test)]
 mod tests;
 mod volume;
@@ -34,6 +35,7 @@ pub(crate) use diagnose::Diagnosis;
 pub(crate) use extra::FolderStatus;
 use extra::Watched;
 pub(crate) use facets::{Counts, Facets};
+pub(crate) use order::{Key, Page, Sort};
 
 const SHORTLIST: usize = 400;
 const MAX_DEPTH_PENALTY: usize = 12;
@@ -236,6 +238,7 @@ pub(crate) struct Index {
     rewalk: parking_lot::Mutex<Option<Duration>>,
     content: Content,
     background: Option<fn()>,
+    folder_sizes: AtomicBool,
 }
 
 impl Index {
@@ -291,6 +294,38 @@ impl Index {
     pub(crate) fn rank(&self, ranking: Ranking) {
         *self.ranking.write() = ranking;
         self.content.touch();
+    }
+
+    pub(crate) fn measure_folders(&self, on: bool) {
+        self.folder_sizes.store(on, Ordering::Relaxed);
+        if !on {
+            self.volumes.read().iter().for_each(|volume| volume.write().drop_totals());
+        }
+    }
+
+    fn total_up(&self, volumes: &[Arc<RwLock<Volume>>]) {
+        if !self.folder_sizes.load(Ordering::Relaxed) {
+            return;
+        }
+        for volume in volumes {
+            if !volume.read().totals_ready() {
+                volume.write().total_up();
+            }
+        }
+    }
+
+    pub(crate) fn fill_folder_sizes(&self, hits: &mut [Hit]) {
+        if !self.folder_sizes.load(Ordering::Relaxed) {
+            return;
+        }
+        let volumes = self.volumes.read().clone();
+        self.total_up(&volumes);
+        for hit in hits.iter_mut().filter(|hit| hit.dir) {
+            hit.size = volumes.iter().find_map(|volume| {
+                let volume = volume.read();
+                volume.size(volume.locate(&hit.path)?)
+            });
+        }
     }
 
     pub(crate) fn list_apps(&self, apps: Vec<StoreApp>) {
@@ -380,7 +415,7 @@ impl Index {
         limit: usize,
         facets: &Facets,
     ) -> (Results, Counts) {
-        self.search_until(query, boosts, focus, limit, facets, &Token::default()).unwrap_or_default()
+        self.search_until(query, boosts, focus, Page::around_kept(limit), facets, &Token::default()).unwrap_or_default()
     }
 
     fn current(&self, job: Job) -> bool {

@@ -7,11 +7,11 @@ use super::{
 use crate::i18n::Strings;
 use crate::theme::{
     ACCENTS, BACKGROUNDS, Clarity, Frosting, Roundness, Sheet, Slot, Theme, ThemeEdits, accent, accent_chosen,
-    accent_slots, blur_changed, follow_accent, hex, no_shadows, offered, parse_hex, see_through, shadow_slots, shadows,
-    shadows_on, text_for, theme_accent,
+    accent_slots, blur_changed, follow_accent, hex, no_shadows, offered, parse_hex, rem, see_through, shadow_slots,
+    shadows, shadows_on, text_for, theme_accent,
 };
-use crate::ui::{Choice, preset, toggle};
-use gpui::{AnyElement, App, ElementId, SharedString, Window, prelude::*};
+use crate::ui::{Choice, Halo, LABEL_GAP, preset, toggle};
+use gpui::{AnyElement, App, ElementId, SharedString, Window, div, prelude::*};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +80,18 @@ fn choices<T: Copy>(
 fn reset_accent(sheet: &Sheet, edits: &mut ThemeEdits) {
     edits.reset_all(&sheet.id, &accent_slots());
     edits.apply(sheet, &follow_accent(sheet));
+}
+
+fn color_line(halo: &Halo, circles: impl IntoIterator<Item = Option<AnyElement>>) -> AnyElement {
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(rem(LABEL_GAP))
+        .child(halo.layer())
+        .children(circles.into_iter().flatten())
+        .into_any_element()
 }
 
 impl ThemeEditor {
@@ -228,19 +240,22 @@ impl ThemeEditor {
             .iter()
             .map(|(index, _)| *index)
             .find(|index| ACCENTS.get(*index).is_some_and(|color| sheet.wears(&accent(color))));
-        let own = preset("accent-theme", theme_accent(sheet), !chosen_by_hand, theme)
+        let halo = Halo::new("accent-halo");
+        let mark = |chosen: bool| chosen.then_some(&halo);
+        let own = preset("accent-theme", theme_accent(sheet), mark(!chosen_by_hand), theme)
             .on_click(|_, _, cx| edit(cx, reset_accent));
         let reset = self.reset_when(chosen_by_hand, "reset-accent", theme, |cx| edit(cx, reset_accent));
         let samples = presets.into_iter().map(|(index, color)| {
-            preset(("accent", index), parse_hex(color), chosen_by_hand && chosen == Some(index), theme)
+            preset(("accent", index), parse_hex(color), mark(chosen_by_hand && chosen == Some(index)), theme)
                 .on_click(move |_, _, cx| edit(cx, |sheet, edits| edits.apply(sheet, &accent(color))))
                 .into_any_element()
         });
         let custom = chosen_by_hand && chosen.is_none();
         let current = sheet.color(&Slot::Palette(ACCENT.into()));
-        let trigger = preset("accent-custom", current.filter(|_| custom), custom, theme);
+        let trigger = preset("accent-custom", current.filter(|_| custom), mark(custom), theme);
         let custom = self.color_control_with(Paint::Accent, trigger, theme, window, cx);
-        cluster([reset, Some(own.into_any_element())].into_iter().chain(samples.map(Some)).chain([Some(custom)]))
+        let circles = [reset, Some(own.into_any_element())].into_iter().chain(samples.map(Some)).chain([Some(custom)]);
+        color_line(&halo, circles)
     }
 
     fn backgrounds(&self, sheet: &Sheet, theme: &Theme, window: &Window, cx: &App) -> AnyElement {
@@ -253,18 +268,21 @@ impl ThemeEditor {
             .find(|(_, color)| parse_hex(color).map(hex) == current)
             .map(|(index, _)| *index)
             .filter(|_| edited);
-        let own = preset("background-theme", sheet.original_color(&slot), !edited, theme)
+        let halo = Halo::new("background-halo");
+        let mark = |chosen: bool| chosen.then_some(&halo);
+        let own = preset("background-theme", sheet.original_color(&slot), mark(!edited), theme)
             .on_click(|_, _, cx| edit(cx, reset_colors));
         let reset = self.reset_when(edited, "reset-background", theme, |cx| edit(cx, reset_colors));
         let samples = presets.into_iter().map(|(index, color)| {
-            preset(("background", index), parse_hex(color), chosen == Some(index), theme)
+            preset(("background", index), parse_hex(color), mark(chosen == Some(index)), theme)
                 .on_click(move |_, _, cx| set_paint(Paint::Background, color.to_owned(), cx))
                 .into_any_element()
         });
         let custom = edited && chosen.is_none();
-        let trigger = preset("background-custom", sheet.color(&slot).filter(|_| custom), custom, theme);
+        let trigger = preset("background-custom", sheet.color(&slot).filter(|_| custom), mark(custom), theme);
         let custom = self.color_control_with(Paint::Background, trigger, theme, window, cx);
-        cluster([reset, Some(own.into_any_element())].into_iter().chain(samples.map(Some)).chain([Some(custom)]))
+        let circles = [reset, Some(own.into_any_element())].into_iter().chain(samples.map(Some)).chain([Some(custom)]);
+        color_line(&halo, circles)
     }
 
     pub(super) fn font_menu(&self, sheet: &Sheet, theme: &Theme, window: &Window) -> AnyElement {

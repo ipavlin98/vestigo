@@ -7,19 +7,21 @@ use crate::app_window::view::{status_bar, top_bar};
 use crate::assets;
 use crate::i18n::{Language, Strings};
 use crate::index::{Hit, Status};
+use crate::platform;
 use crate::search::Period;
 use crate::settings::Settings;
 use crate::theme::{Theme, rem};
 use crate::ui::{Browser, Look, Mark, Under, cap_shift};
 use crate::ui::{
-    Choice, DETAIL_LINE, DETAIL_SIZE, Edge, GUTTER, INDENT, INSET, Listing, NAME_LINE, PREVIEW_WIDTH, Surface, Tip,
-    TipAnchor, TogglePreview, divider, faded, faded_label, glyph, highlighted_name, icon_tip, icon_toggle, note_click,
-    path_label, result_hints, stepped_label,
+    Choice, DETAIL_LINE, DETAIL_SIZE, Edge, GUTTER, INDENT, INSET, NAME_LINE, PREVIEW_WIDTH, Surface, Tip, TipAnchor,
+    TogglePreview, divider, faded, faded_label, glyph, highlighted_name, icon_tip, icon_toggle, note_click, path_label,
+    result_hints, stepped_label, whole_tip,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Render,
-    SharedString, Window, div, prelude::*, uniform_list,
+    AnyElement, App, BorrowAppContext, ClickEvent, Context, Div, Hsla, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Render, SharedString, Stateful, Window, div, prelude::*, uniform_list,
 };
+use std::time::{Duration, UNIX_EPOCH};
 
 pub(in crate::app_window) const ICON: f32 = 16.0;
 const HEADER: f32 = 32.0;
@@ -162,7 +164,7 @@ impl SearchPage {
         let opacity = if self.dividers_shown { 1. } else { 0. };
         let mut cells = Vec::new();
         while let Some(column) = visible.next() {
-            let arrow = self.sort.filter(|sort| sort.column == column).map(|sort| {
+            let arrow = self.sort.filter(|sort| sort.key == column.key()).map(|sort| {
                 let icon = if sort.descending { assets::ARROW_DOWN } else { assets::ARROW_UP };
                 div().flex_none().relative().top(drop).child(glyph(icon, SORT_GLYPH, colors.arrow))
             });
@@ -226,6 +228,12 @@ impl SearchPage {
             self.results.hits().len(),
             cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                 let widths = this.column_widths(window, cx);
+                if this.outruns(&range) {
+                    let (page, shown) = (cx.entity().downgrade(), range.clone());
+                    cx.defer(move |cx| {
+                        let _ = page.update(cx, |page, cx| page.catch_up(&shown, cx));
+                    });
+                }
                 range
                     .filter_map(|position| {
                         let hit = this.results.hits().get(position)?;
@@ -254,8 +262,9 @@ impl SearchPage {
         let selected = self.results.is_selected(position);
         let picked = self.results.is_picked(position);
         let base = if picked && !selected { colors.picked } else { theme.app.background };
-        let details = self.details.get(&hit.path).copied().unwrap_or_default();
-        let size = details.size.map(|size| language.size(size)).unwrap_or_default();
+        let size = hit.size.map(|size| language.size(size)).unwrap_or_default();
+        let modified = hit.modified.and_then(|seconds| u64::try_from(seconds).ok());
+        let modified = modified.and_then(|seconds| platform::local_time(UNIX_EPOCH + Duration::from_secs(seconds)));
         let plain = cx.global::<Settings>().hide_shortcut_extensions;
         let anchor = TipAnchor::default();
         let detail = |column: Column| {
@@ -266,8 +275,12 @@ impl SearchPage {
         };
         let size_tip = Tip::new(size.clone()).along(anchor.clone()).at_end();
         let under = Under::marked(base, colors.selected, mark);
-        let size = detail(Column::Size).child(faded_label("size", size, size_tip, DETAIL_LINE, under));
-        let modified = detail(Column::Modified).children(details.modified.map(|stamp| {
+        let size = if hit.dir && hit.size.is_none() && !cx.global::<Settings>().index.folder_sizes {
+            detail(Column::Size).child(measure_link(language.strings(), anchor.clone(), under, colors.name))
+        } else {
+            detail(Column::Size).child(faded_label("size", size, size_tip, DETAIL_LINE, under))
+        };
+        let modified = detail(Column::Modified).children(modified.map(|stamp| {
             let tip = Tip::new(language.date(stamp)).along(anchor.clone()).at_end();
             stepped_label("modified", language.date_steps(stamp).into(), tip, DETAIL_LINE).flex_1().min_w_0()
         }));
@@ -346,29 +359,30 @@ impl SearchPage {
 
     fn footer(&self, theme: &Theme, language: Language, status: Status, window: &Window) -> impl IntoElement {
         let strings = language.strings();
-        let shown = self.results.hits().len();
-        let counted = match self.results.listing() {
-            Listing::Found(total) => (total > shown).then(|| language.matches(total)),
-            Listing::AtLeast(total) => (total > shown).then(|| language.at_least(total)),
-            Listing::Contents(total) => (total > shown).then(|| language.items(total)),
-            Listing::Recent
-            | Listing::Folders
-            | Listing::Searching
-            | Listing::Actions
-            | Listing::ContentOff
-            | Listing::ContentShort => None,
-        };
-        let plain = !status.scanning && self.results.notice().is_none() && self.results.picked_count() == 0;
-        let status = match counted.filter(|_| plain) {
-            Some(counted) => format!("{counted}, {} {}", strings.shown_first, shown),
-            None => self.results.status(status, language),
-        };
+        let status = self.results.status(status, language);
         status_bar(theme)
             .child(
                 faded("status", status.clone(), Tip::new(status), DETAIL_LINE, theme.app.background).flex_1().min_w_0(),
             )
             .when(!self.results.hits().is_empty(), |footer| footer.child(result_hints(strings, theme, window)))
     }
+}
+
+fn measure_link(strings: &Strings, anchor: TipAnchor, under: Under, lit: Hsla) -> Stateful<Div> {
+    let tip = Tip::new(strings.folder_sizes_link_tip).along(anchor).at_end();
+    let link = div()
+        .id("measure")
+        .min_w_0()
+        .cursor_pointer()
+        .underline()
+        .hover(move |style| style.text_color(lit))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| {
+            cx.stop_propagation();
+            cx.update_global::<Settings, _>(|settings, _| settings.index.folder_sizes = true);
+        })
+        .child(faded_label("size", strings.folder_sizes_link, tip.clone(), DETAIL_LINE, under));
+    whole_tip(link, tip)
 }
 
 fn columns(row: Div) -> Div {

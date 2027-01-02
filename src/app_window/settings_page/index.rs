@@ -83,6 +83,8 @@ impl SettingsPage {
             .on_click(|_, _, cx| change(cx, |settings| settings.index.hidden_low = !settings.index.hidden_low));
         let windows_usage = toggle("windows-usage", settings.index.windows_usage, theme)
             .on_click(|_, _, cx| change(cx, |settings| settings.index.windows_usage = !settings.index.windows_usage));
+        let folder_sizes = toggle("folder-sizes", settings.index.folder_sizes, theme)
+            .on_click(|_, _, cx| change(cx, |settings| settings.index.folder_sizes = !settings.index.folder_sizes));
         let rebuild =
             button("rebuild", strings.rebuild, true, theme, |_, _, _| platform::send(platform::Event::Rebuild));
         let extra = Folders {
@@ -135,6 +137,12 @@ impl SettingsPage {
                 self.resets(
                     setting(strings.windows_usage, strings.windows_usage_hint, windows_usage),
                     Preference::WindowsUsage,
+                    theme,
+                    cx,
+                ),
+                self.resets(
+                    setting(strings.folder_sizes, strings.folder_sizes_hint, folder_sizes),
+                    Preference::FolderSizes,
                     theme,
                     cx,
                 ),

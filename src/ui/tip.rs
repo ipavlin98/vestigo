@@ -95,6 +95,13 @@ pub(crate) fn icon_tip(button: Stateful<Div>, tip: Option<Tip>) -> Stateful<Div>
     with_tip(button, tip, glyph)
 }
 
+pub(crate) fn whole_tip(element: Stateful<Div>, tip: Tip) -> Stateful<Div> {
+    let own = Rc::new(Cell::new(None));
+    let measured = own.clone();
+    let track = canvas(move |bounds, _, _| measured.set(Some(bounds)), |_, _, _, _| {});
+    with_tip(element.relative().child(track.absolute().inset_0()), tip, own)
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct TipAnchor(Rc<Cell<Option<Bounds<Pixels>>>>);
 

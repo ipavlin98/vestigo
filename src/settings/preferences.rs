@@ -61,6 +61,7 @@ preferences! {
     ApiPort => api.port,
     HiddenLow => index.hidden_low,
     WindowsUsage => index.windows_usage,
+    FolderSizes => index.folder_sizes,
     Rewalk => index.rewalk,
     DoubleClick => menu.double_click,
     MiddleClick => menu.middle_click,

@@ -231,8 +231,7 @@ impl ThemeEditor {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let open = self.picking.as_ref().is_some_and(|picking| picking.paint == paint);
-        let trigger = swatch(ElementId::Name(format!("swatch-{paint:?}").into()), color, open, theme);
+        let trigger = swatch(ElementId::Name(format!("swatch-{paint:?}").into()), color, theme);
         self.color_control_with(paint, trigger, theme, window, cx)
     }
 
