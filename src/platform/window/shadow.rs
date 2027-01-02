@@ -1,3 +1,5 @@
+mod union;
+
 use crate::theme::ShadowLayer;
 use anyhow::{Context, Result};
 use gpui::Rgba;
@@ -18,6 +20,8 @@ use windows::core::{PCWSTR, w};
 #[cfg(test)]
 mod tests;
 
+pub(super) use union::{Piece, Union};
+
 const CLASS: PCWSTR = w!("Vestigo.shadow");
 const REACH: f32 = 3.0;
 const CANVAS_STEP: usize = 256;
@@ -30,12 +34,26 @@ pub(super) struct Look {
     pub(super) radii: [f32; 4],
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum Picture {
+    Window(Look),
+    Union(Union),
+}
+
 pub(super) struct Shadow {
     hwnd: HWND,
     wanted: bool,
-    painted: Option<(SIZE, i32, Look)>,
+    painted: Option<(SIZE, i32, Picture)>,
     canvas: Option<Canvas>,
+    ready: Option<Ready>,
     alpha: u8,
+}
+
+struct Ready {
+    origin: POINT,
+    size: SIZE,
+    margin: i32,
+    picture: Picture,
 }
 
 struct Canvas {
@@ -61,22 +79,66 @@ impl Shadow {
         let hwnd =
             unsafe { CreateWindowExW(style, CLASS, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None) }
                 .context("creating the shadow window")?;
-        Ok(Self { hwnd, wanted: false, painted: None, canvas: None, alpha: u8::MAX })
+        Ok(Self { hwnd, wanted: false, painted: None, canvas: None, ready: None, alpha: u8::MAX })
     }
 
     pub(super) fn place(&mut self, owner: HWND, frame: RECT, scale: f32, look: &Look) {
-        self.wanted = !look.layers.is_empty();
-        if !self.wanted {
+        self.put(owner, frame, scale, &look.layers, !look.layers.is_empty(), Picture::Window(look.clone()));
+    }
+
+    pub(super) fn prepare_union(&mut self, scale: f32, union: Union) {
+        let rects = union.pieces.iter().map(|piece| piece.shape.rect);
+        let frame = rects.reduce(|all, rect| RECT {
+            left: all.left.min(rect.left),
+            top: all.top.min(rect.top),
+            right: all.right.max(rect.right),
+            bottom: all.bottom.max(rect.bottom),
+        });
+        let Some(frame) = frame.filter(|_| !union.layers.is_empty() || !union.notches.is_empty()) else {
+            self.wanted = false;
+            self.ready = None;
+            return;
+        };
+        let margin = margin(&union.layers, scale);
+        let (origin, size) = framed(frame, margin);
+        let picture = Picture::Union(union.from(POINT { x: frame.left, y: frame.top }));
+        self.wanted = true;
+        if !self.shows(size, margin, &picture) {
+            self.painted = None;
+            self.compose(size, margin, scale, &picture);
+        }
+        self.ready = Some(Ready { origin, size, margin, picture });
+    }
+
+    pub(super) fn show_union(&mut self, owner: HWND) {
+        let Some(Ready { origin, size, margin, picture }) = self.ready.take() else {
+            self.hide();
+            return;
+        };
+        let mut flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        if self.painted.is_none() {
+            self.painted = self.commit(origin, size).then_some((size, margin, picture));
+            flags |= SWP_NOMOVE;
+        }
+        below(self.hwnd, owner, origin, flags);
+    }
+
+    fn shows(&self, size: SIZE, margin: i32, picture: &Picture) -> bool {
+        self.painted.as_ref().map(|(size, margin, picture)| (*size, *margin, picture)) == Some((size, margin, picture))
+    }
+
+    fn put(&mut self, owner: HWND, frame: RECT, scale: f32, layers: &[ShadowLayer], wanted: bool, picture: Picture) {
+        self.wanted = wanted;
+        if !wanted {
             self.hide();
             return;
         }
-        let margin = margin(&look.layers, scale);
-        let origin = POINT { x: frame.left - margin, y: frame.top - margin };
-        let size = SIZE { cx: frame.right - frame.left + 2 * margin, cy: frame.bottom - frame.top + 2 * margin };
+        let margin = margin(layers, scale);
+        let (origin, size) = framed(frame, margin);
         let mut flags = SWP_NOSIZE | SWP_NOACTIVATE;
-        if self.painted.as_ref().map(|(size, margin, look)| (*size, *margin, look)) != Some((size, margin, look)) {
-            let painted = self.paint(origin, size, margin, scale, look);
-            self.painted = painted.then(|| (size, margin, look.clone()));
+        if !self.shows(size, margin, &picture) {
+            let painted = self.compose(size, margin, scale, &picture) && self.commit(origin, size);
+            self.painted = painted.then_some((size, margin, picture));
             flags |= SWP_NOMOVE;
         }
         if unsafe { IsWindowVisible(owner) }.as_bool() {
@@ -124,17 +186,26 @@ impl Shadow {
         }
     }
 
-    fn paint(&mut self, origin: POINT, size: SIZE, margin: i32, scale: f32, look: &Look) -> bool {
+    fn compose(&mut self, size: SIZE, margin: i32, scale: f32, picture: &Picture) -> bool {
         let (Ok(width), Ok(height)) = (usize::try_from(size.cx), usize::try_from(size.cy)) else { return false };
-        let hwnd = self.hwnd;
-        let blend = self.blend();
         let Some(canvas) = self.canvas(width, height) else { return false };
         let stride = canvas.width;
-        draw(canvas.pixels(), stride, width, height, margin as f32, scale, look);
+        match picture {
+            Picture::Window(look) => draw(canvas.pixels(), stride, width, height, margin as f32, scale, look),
+            Picture::Union(union) => {
+                union::draw_union(canvas.pixels(), stride, width, height, margin as f32, scale, union)
+            }
+        }
+        true
+    }
+
+    fn commit(&self, origin: POINT, size: SIZE) -> bool {
+        let Some(canvas) = self.canvas.as_ref() else { return false };
+        let blend = self.blend();
         let source = POINT::default();
         let painted = unsafe {
             UpdateLayeredWindow(
-                hwnd,
+                self.hwnd,
                 None,
                 Some(&origin),
                 Some(&size),
@@ -178,6 +249,12 @@ fn below(hwnd: HWND, owner: HWND, origin: POINT, flags: SET_WINDOW_POS_FLAGS) {
     unsafe {
         let _ = SetWindowPos(hwnd, Some(owner), origin.x, origin.y, 0, 0, flags);
     }
+}
+
+fn framed(frame: RECT, margin: i32) -> (POINT, SIZE) {
+    let origin = POINT { x: frame.left - margin, y: frame.top - margin };
+    let size = SIZE { cx: frame.right - frame.left + 2 * margin, cy: frame.bottom - frame.top + 2 * margin };
+    (origin, size)
 }
 
 fn sigma(layer: &ShadowLayer, scale: f32) -> f32 {

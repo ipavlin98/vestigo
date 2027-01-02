@@ -144,8 +144,9 @@ fn a_search_stops_once_its_caller_lets_go() {
     let index = index_of(vec![sample()]);
     let cancel = Cancel::new();
     let token = cancel.token();
+    let page = Page::from_start(10, None);
     let run =
-        || index.search_until(&parse("report"), &Boosts::default(), &Focus::Anything, 10, &Facets::default(), &token);
+        || index.search_until(&parse("report"), &Boosts::default(), &Focus::Anything, page, &Facets::default(), &token);
     assert_eq!(run().map(|(results, _)| results.total), Some(1));
     drop(cancel);
     assert!(run().is_none());
@@ -1173,4 +1174,80 @@ fn a_new_rewalk_interval_applies_to_a_waiting_folder() {
     std::fs::write(folder.root.join("second.txt"), b"x").expect("test file");
     folder.index.rewalk_every(Some(Duration::from_millis(1)));
     assert!(folder.settle(|index| search(index, "second.txt").len() == 1));
+}
+
+#[test]
+fn a_longer_page_only_adds_rows_below_the_ones_already_shown() {
+    let mut volume = Volume::new('C');
+    let windows = volume.insert(ROOT, "windows", true);
+    let work = volume.insert(ROOT, "work", true);
+    for row in 0..1_500 {
+        let folder = if row % 3 == 0 { work } else { windows };
+        volume.insert(folder, &format!("report{}.txt", row * 7_919 % 1_500), false);
+    }
+    let index = index_of(vec![volume]);
+    let by_name = Sort { key: Key::Name, descending: true };
+    let by_folder = Sort { key: Key::Folder, descending: false };
+    for sort in [None, Some(by_name), Some(by_folder)] {
+        let paths = |limit: usize| -> Vec<String> {
+            let page = Page::from_start(limit, sort);
+            let (query, boosts, facets) = (parse("report"), Boosts::default(), Facets::default());
+            let found = index.search_until(&query, &boosts, &Focus::Anything, page, &facets, &Token::default());
+            let (results, _) = found.expect("not cancelled");
+            assert_eq!(results.total, 1_500);
+            results.hits.into_iter().map(|hit| hit.path).collect()
+        };
+        let (short, long, all) = (paths(400), paths(800), paths(3_200));
+        assert_eq!((short.len(), long.len(), all.len()), (400, 800, 1_500));
+        assert_eq!(long.get(..400), Some(short.as_slice()), "{sort:?}");
+        assert_eq!(all.get(..800), Some(long.as_slice()), "{sort:?}");
+    }
+}
+
+#[test]
+fn sorting_by_size_reaches_every_match_on_every_drive() {
+    let drive = |letter: char, sizes: std::ops::Range<u64>| {
+        let mut volume = Volume::new(letter);
+        for size in sizes {
+            volume.insert_entry(ROOT, &format!("clip{size}.mp4"), false, false, Meta { size, modified: 1 });
+        }
+        volume.insert(ROOT, "clips", true);
+        volume
+    };
+    let index = index_of(vec![drive('C', 0..900), drive('D', 900..1_800)]);
+    let sizes = |descending: bool| -> Vec<Option<u64>> {
+        let page = Page::from_start(3, Some(Sort { key: Key::Size, descending }));
+        let (query, boosts, facets) = (parse("clip"), Boosts::default(), Facets::default());
+        let found = index.search_until(&query, &boosts, &Focus::Anything, page, &facets, &Token::default());
+        found.expect("not cancelled").0.hits.into_iter().map(|hit| hit.size).collect()
+    };
+    assert_eq!(sizes(true), [Some(1_799), Some(1_798), Some(1_797)]);
+    assert_eq!(sizes(false), [Some(0), Some(1), Some(2)]);
+}
+
+#[test]
+fn folder_sizes_follow_writes_moves_and_removals() {
+    let mut builder = Builder::new('C', 5);
+    builder.push(10, 5, "a", true);
+    builder.push(11, 10, "b", true);
+    builder.push(12, 5, "other", true);
+    builder.push(20, 11, "one.bin", false);
+    builder.push(21, 10, "two.bin", false);
+    let mut volume = builder.finish(None, true);
+    let [a, b, other, one, two] = ["c:\\a", "c:\\a\\b", "c:\\other", "c:\\a\\b\\one.bin", "c:\\a\\two.bin"]
+        .map(|path| volume.entry(path).expect("entry"));
+    let meta = |size| Meta { size, modified: 1 };
+    let sizes = |volume: &Volume| [ROOT, a, b, other].map(|folder| volume.size(folder));
+    volume.set_meta(one, meta(100), false);
+    assert_eq!(sizes(&volume), [None; 4]);
+    volume.total_up();
+    assert_eq!(sizes(&volume), [100, 100, 100, 0].map(Some));
+    volume.set_meta(two, meta(7), false);
+    volume.set_meta(one, meta(60), false);
+    assert_eq!(sizes(&volume), [67, 67, 60, 0].map(Some));
+    volume.apply(&[Change::Upsert { id: 11, parent: 12, name: "b".into(), dir: true, hidden: false }]);
+    assert_eq!(sizes(&volume), [67, 7, 60, 60].map(Some));
+    volume.apply(&[Change::Remove(11), Change::Remove(20)]);
+    let [root, a, _, other] = sizes(&volume);
+    assert_eq!([root, a, other], [7, 7, 0].map(Some));
 }

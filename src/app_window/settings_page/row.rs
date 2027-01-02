@@ -3,7 +3,9 @@ use super::theme_editor::{Unfold, cluster};
 use super::{FIELD_PADDING, FIELD_ROW, FOLD_END, ROW, ROW_GAP, ROW_PADDING, SECTION_TITLE, Section, column};
 use crate::assets;
 use crate::theme::{Theme, rem};
-use crate::ui::{DETAIL_LINE, DETAIL_SIZE, DISCLOSURE_GROUP, Edge, GLYPH, INSET, LABEL_GAP, disclosure, divider};
+use crate::ui::{
+    DETAIL_LINE, DETAIL_SIZE, DISCLOSURE_GROUP, Edge, GLYPH, INSET, LABEL_GAP, RESET_ROOM, disclosure, divider,
+};
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, HighlightStyle, InteractiveText, SharedString, Stateful,
     StyledText, Window, div, prelude::*, svg,
@@ -105,7 +107,10 @@ impl Row {
                 let shown = std::mem::take(controls);
                 controls.push(cluster(std::iter::once(reset).chain(shown).map(Some)));
             }
-            Body::Fold(folding) => folding.controls.insert(0, reset),
+            Body::Fold(folding) => {
+                let first = (!folding.controls.is_empty()).then(|| folding.controls.remove(0));
+                folding.controls.insert(0, cluster([Some(reset), first]));
+            }
             Body::Plain(_) => {}
         }
         self
@@ -220,7 +225,8 @@ pub(super) fn field_row_with(label: SharedString, controls: Vec<AnyElement>) -> 
 }
 
 fn shown(hints: Vec<SharedString>) -> Vec<SharedString> {
-    hints.into_iter().filter(|hint| !hint.is_empty()).collect()
+    let lines = hints.iter().flat_map(|hint| hint.lines());
+    lines.filter(|line| !line.is_empty()).map(|line| SharedString::from(line.to_owned())).collect()
 }
 
 fn marked(text: SharedString, needle: Option<Found>, theme: &Theme) -> StyledText {
@@ -282,7 +288,7 @@ fn setting_line(
         .flex()
         .items_center()
         .gap(rem(ROW_GAP))
-        .child(text)
+        .child(text.pr(rem(RESET_ROOM)))
         .children(controls)
         .into_any_element()
 }
@@ -300,6 +306,7 @@ fn field_line(label: SharedString, controls: Vec<AnyElement>, needle: Option<Fou
                 .flex_1()
                 .w_0()
                 .min_w_0()
+                .pr(rem(RESET_ROOM))
                 .text_size(rem(DETAIL_SIZE))
                 .line_height(rem(DETAIL_LINE))
                 .text_color(theme.settings.hint)

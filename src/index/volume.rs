@@ -5,6 +5,7 @@ mod folders;
 mod ids;
 mod scan;
 mod storage;
+mod totals;
 
 pub(crate) use builder::Builder;
 pub(crate) use family::{Family, describe};
@@ -16,6 +17,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use storage::{fit, room};
+use totals::Totals;
 
 pub(crate) const ROOT: u32 = 0;
 const NONE: u32 = u32::MAX;
@@ -150,6 +152,7 @@ pub(crate) struct Volume {
     root_id: u64,
     checkpoint: Option<Checkpoint>,
     details: Details,
+    totals: Totals,
     live: usize,
     waste: usize,
     located: Mutex<FxHashMap<String, Option<u32>>>,
@@ -183,6 +186,7 @@ impl Volume {
             root_id: 0,
             checkpoint: None,
             details: Details::default(),
+            totals: Totals::default(),
             live: 0,
             waste: 0,
             located: Mutex::default(),
@@ -218,6 +222,9 @@ impl Volume {
         room(&mut self.letters, entries);
         room(&mut self.details.sizes, entries);
         room(&mut self.details.times, entries);
+        if let Some(totals) = self.totals.storage() {
+            room(totals, entries);
+        }
         room(&mut self.names, name_bytes);
         room(&mut self.lower, name_bytes * LOWER_GROWTH);
     }
@@ -227,6 +234,9 @@ impl Volume {
         self.nodes.push(node);
         self.details.sizes.push(meta.size);
         self.details.times.push(meta.modified);
+        if let Some(totals) = self.totals.storage() {
+            totals.push(0);
+        }
         index
     }
 
@@ -281,6 +291,7 @@ impl Volume {
     }
 
     pub(crate) fn set_meta(&mut self, index: u32, meta: Meta, hidden: bool) {
+        let before = self.weight(index);
         if let (Some(size), Some(time)) =
             (self.details.sizes.get_mut(index as usize), self.details.times.get_mut(index as usize))
         {
@@ -290,6 +301,17 @@ impl Volume {
         if let Some(node) = self.nodes.get_mut(index as usize) {
             node.flags = if hidden { node.flags | HIDDEN } else { node.flags & !HIDDEN };
         }
+        self.carry(index, self.weight(index) - before);
+    }
+
+    fn carry(&mut self, index: u32, change: i64) {
+        if let Some(parent) = self.parent(index) {
+            self.add_to_totals(parent, change);
+        }
+    }
+
+    pub(crate) fn parent(&self, index: u32) -> Option<u32> {
+        self.nodes.get(index as usize).map(|node| node.parent).filter(|&parent| parent != NONE)
     }
 
     pub(crate) fn take_stale(&mut self) -> Vec<u32> {
@@ -343,7 +365,9 @@ impl Volume {
             self.forget_missing();
         }
         self.live += 1;
-        self.place(node, meta)
+        let index = self.place(node, meta);
+        self.carry(index, self.weight(index));
+        index
     }
 
     pub(crate) fn apply(&mut self, changes: &[Change]) {
@@ -402,11 +426,13 @@ impl Volume {
         let mut node = self.node(parent, name, dir, hidden);
         node.flags |= self.inherited(parent, name);
         let letters = self.letters_of(node);
+        self.carry(index, -self.weight(index));
         let (Some(slot), Some(known)) = (self.nodes.get_mut(index as usize), self.letters.get_mut(index as usize))
         else {
             return None;
         };
         (*slot, *known) = (node, letters);
+        self.carry(index, self.weight(index));
         if dir {
             self.forget_missing();
         }
@@ -429,6 +455,7 @@ impl Volume {
     }
 
     fn bury(&mut self, index: u32) {
+        self.carry(index, -self.weight(index));
         if let Some(node) = self.nodes.get_mut(index as usize)
             && !node.has(DEAD)
         {

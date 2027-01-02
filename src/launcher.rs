@@ -13,7 +13,7 @@ use mode::{Appear, Mode, Side};
 use running::{Running, with_running};
 
 use crate::i18n::Language;
-use crate::index::{Counts, Facets, Focus, Hit, Index, Results, Status, Token};
+use crate::index::{Counts, Facets, Focus, Hit, Index, Page, Results, Status, Token};
 use crate::input::{Changed, TextInput};
 use crate::platform::{self, Anchor, CardLayout, DialogKey, Host, Layout, Picks, SearchEvent};
 use crate::search::Query;
@@ -476,7 +476,7 @@ impl Launcher {
         let work = move |token: Token| async move {
             let focus = focus.await;
             let boosts = with_running(boosts, &running.await);
-            index.search_until(&query, &boosts, &focus, RESULT_LIMIT, &Facets::default(), &token)
+            index.search_until(&query, &boosts, &focus, Page::around_kept(RESULT_LIMIT), &Facets::default(), &token)
         };
         let found = move |this: &mut Self, (results, _): (Results, Counts), cx: &mut Context<Self>| {
             let Results { hits, total, listed } = results;

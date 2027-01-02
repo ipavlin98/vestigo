@@ -1,7 +1,8 @@
 use super::volume::{Area, Prefer, ROOT, Volume};
-use super::{Boosts, Counts, Facets, Focus, Hit, Index, Ranking, Results, SHORTLIST, Token, context_score};
+use super::{Boosts, Counts, Facets, Focus, Hit, Index, Page, Ranking, Results, SHORTLIST, Token, context_score};
 use crate::search::{Listed, Query, Reach, Tail};
 use parking_lot::RwLock;
+use rayon::prelude::*;
 use std::sync::Arc;
 
 enum Unanchored {
@@ -29,12 +30,18 @@ impl Scope {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Rank {
+    tier: usize,
+    score: i32,
+}
+
 #[derive(Clone, Copy)]
 struct Search<'a> {
     query: &'a Query,
     boosts: &'a Boosts,
     focus: &'a Focus,
-    limit: usize,
+    page: Page,
     facets: &'a Facets,
     token: &'a Token,
     ranking: &'a Ranking,
@@ -57,13 +64,21 @@ impl Search<'_> {
             }
             results.total += found.total;
             counts.merge(&found.counts);
-            let kept =
-                self.query.kept().and_then(|name| found.best.iter().position(|&(_, at)| volume.lower_name(at) == name));
-            let start =
-                kept.map_or(0, |at| at.saturating_sub(self.limit / 2).min(found.best.len().saturating_sub(self.limit)));
-            results
-                .hits
-                .extend(found.best.into_iter().skip(start).take(self.limit).map(|(_, index)| hit(&volume, index)));
+            let limit = self.page.limit;
+            let listed: Vec<u32> = found.best.into_iter().map(|(_, index)| index).collect();
+            let listed = match self.page.sort {
+                Some(sort) => volume.first_by(sort, listed, usize::MAX),
+                None => listed,
+            };
+            let kept = self.query.kept().and_then(|name| listed.iter().position(|&at| volume.lower_name(at) == name));
+            let kept = kept.unwrap_or_default();
+            let (start, count) = if self.page.around_kept {
+                (kept.saturating_sub(limit / 2).min(listed.len().saturating_sub(limit)), limit)
+            } else {
+                (0, limit.max(kept + limit / 2))
+            };
+            let shown = listed.get(start..listed.len().min(start + count)).unwrap_or_default();
+            results.hits.par_extend(shown.par_iter().map(|&index| hit(&volume, index)));
         }
         Some((results, counts))
     }
@@ -83,8 +98,11 @@ impl Search<'_> {
             })
             .collect();
         hits.sort_by_cached_key(|hit| (hit.path.matches('\\').count(), hit.path.to_lowercase()));
+        if let Some(sort) = self.page.sort {
+            hits = sort.hits(hits);
+        }
         let total = hits.len();
-        hits.truncate(self.limit);
+        hits.truncate(self.page.limit);
         for hit in &mut hits {
             hit.highlights = named.map(|query| query.highlights(hit.name())).unwrap_or_default();
         }
@@ -99,9 +117,9 @@ fn resolve(volumes: &[Arc<RwLock<Volume>>], anchor: Option<&str>, path: &[&str])
 fn hit(volume: &Volume, index: u32) -> Hit {
     let mut hit = Hit::new(volume.path(index), volume.is_dir(index));
     if let Some(meta) = volume.meta(index) {
-        hit.size = (!hit.dir).then_some(meta.size);
         hit.modified = Some(i64::from(meta.modified));
     }
+    hit.size = volume.size(index);
     hit
 }
 
@@ -111,16 +129,17 @@ impl Index {
         query: &Query,
         boosts: &Boosts,
         focus: &Focus,
-        limit: usize,
+        page: Page,
         facets: &Facets,
         token: &Token,
     ) -> Option<(Results, Counts)> {
         if let Some(content) = query.content() {
-            return self.search_content(query, content, boosts, limit, facets, token);
+            return self.search_content(query, content, boosts, page, facets, token);
         }
         let volumes: Vec<Arc<RwLock<Volume>>> = self.volumes.read().clone();
+        self.total_up(&volumes);
         let ranking = self.ranking.read().clone();
-        let search = Search { query, boosts, focus, limit, facets, token, ranking: &ranking };
+        let search = Search { query, boosts, focus, page, facets, token, ranking: &ranking };
         let Some(place) = query.place() else { return self.matching(&volumes, &search, &Scope::Everywhere) };
         match place.reach() {
             Reach::Subtree { whole } => {
@@ -175,7 +194,9 @@ impl Index {
     }
 
     fn matching(&self, volumes: &[Arc<RwLock<Volume>>], search: &Search, scope: &Scope) -> Option<(Results, Counts)> {
-        let Search { query, boosts, focus, limit, facets, token, ranking } = *search;
+        let Search { query, boosts, focus, page, facets, token, ranking } = *search;
+        let Page { limit, sort, .. } = page;
+        let shortlist = if sort.is_some() { usize::MAX } else { limit.max(1).next_multiple_of(SHORTLIST) };
         let mut counts = Counts::new(facets);
         let sorter = facets.sorter();
         let mut total = 0;
@@ -190,28 +211,44 @@ impl Index {
                 }
                 Focus::Anything => Prefer::Nothing,
             };
-            let found = volume.find(query, prefer, area, &ranking.excluded, sorter.as_ref(), SHORTLIST, token);
+            let found = volume.find(query, prefer, area, &ranking.excluded, sorter.as_ref(), shortlist, token);
             if token.cancelled() {
                 return None;
             }
             total += found.total;
             counts.merge(&found.counts);
-            ranked.extend(found.best.into_iter().map(|(score, index)| {
+            if let Some(sort) = sort {
+                let found: Vec<u32> = found.best.into_iter().map(|(_, index)| index).collect();
+                let first = volume.first_by(sort, found, limit);
+                ranked.par_extend(first.into_par_iter().map(|index| (Rank::default(), hit(&volume, index))));
+                continue;
+            }
+            ranked.par_extend(found.ranked().into_par_iter().enumerate().map(|(place, (score, index))| {
                 let hit = hit(&volume, index);
                 let hidden = volume.is_hidden(index);
-                (score + context_score(&hit.path, volume.depth(index), hidden, boosts, ranking), hit)
+                let score = score + context_score(&hit.path, volume.depth(index), hidden, boosts, ranking);
+                (Rank { tier: place / SHORTLIST, score }, hit)
             }));
         }
         if *focus == Focus::Programs && matches!(scope, Scope::Everywhere) {
             let apps = self.apps.read().matches(query, sorter.as_ref(), &mut counts, boosts, ranking);
             total += apps.len();
-            ranked.extend(apps);
+            ranked.extend(apps.into_iter().map(|(score, hit)| (Rank { tier: 0, score }, hit)));
         }
-        ranked.sort_by(|(a, left), (b, right)| b.cmp(a).then_with(|| left.path.len().cmp(&right.path.len())));
-        let hits = ranked
-            .into_iter()
-            .take(limit)
-            .map(|(_, mut hit)| {
+        let mut hits: Vec<Hit> = match sort {
+            Some(sort) => sort.hits(ranked.into_iter().map(|(_, hit)| hit).collect()),
+            None => {
+                ranked.par_sort_by(|(a, left), (b, right)| {
+                    let order = a.tier.cmp(&b.tier).then(b.score.cmp(&a.score));
+                    order.then_with(|| left.path.len().cmp(&right.path.len()))
+                });
+                ranked.into_iter().map(|(_, hit)| hit).collect()
+            }
+        };
+        hits.truncate(limit);
+        let hits = hits
+            .into_par_iter()
+            .map(|mut hit| {
                 hit.highlights = query.highlights(hit.name());
                 hit.marks = query.marks(hit.folder());
                 hit

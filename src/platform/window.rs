@@ -51,7 +51,8 @@ pub(crate) use borderless::{
 };
 pub(crate) use card::{CardLayout, attach_card, place_card};
 pub(crate) use menu::{
-    MenuAt, MenuSpot, PointerMove, attach_menu, close_menu, hide_menus, place_menu, pointer_move, pointer_on_panel,
+    MenuAt, MenuSpot, PointerMove, attach_menu, close_menu, keep_menus, menu_corners, place_menu, pointer_move,
+    pointer_on_panel, skip_placing,
 };
 pub(crate) use prompt::{note_change, note_placing};
 pub(crate) use transition::{

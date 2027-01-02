@@ -122,7 +122,7 @@ impl SearchPage {
         let (theme, strings) = (cx.global::<Theme>(), cx.global::<Language>().strings());
         Column::ALL.map(|column| {
             let label = slot_width(column.label(strings).into(), DETAIL_SIZE, theme, window);
-            let sorted = self.sort.is_some_and(|sort| sort.column == column);
+            let sorted = self.sort.is_some_and(|sort| sort.key == column.key());
             let label = if sorted { label + pixels(SORT_GAP + SORT_GLYPH, window) } else { label };
             label.max(pixels(MIN_COLUMN, window))
         })

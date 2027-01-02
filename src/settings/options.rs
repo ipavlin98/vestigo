@@ -95,6 +95,7 @@ pub(crate) struct IndexOptions {
     pub(crate) low: Vec<String>,
     pub(crate) hidden_low: bool,
     pub(crate) windows_usage: bool,
+    pub(crate) folder_sizes: bool,
     pub(crate) rewalk: Rewalk,
     pub(crate) full_text: bool,
 }
@@ -138,6 +139,7 @@ impl Default for IndexOptions {
             low: Vec::new(),
             hidden_low: true,
             windows_usage: true,
+            folder_sizes: false,
             rewalk: Rewalk::default(),
             full_text: false,
         }

@@ -1,5 +1,5 @@
 use super::backdrop::Backdrop;
-use super::shadow::{Look, Shadow};
+use super::shadow::{Look, Shadow, Union};
 use super::{Shape, cloak, drop_frame, glass, handle, outer, paint_now, prompt, set_attribute};
 use crate::theme::Chrome;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -60,10 +60,50 @@ impl Floating {
         unsafe { IsWindowVisible(self.hwnd) }.as_bool()
     }
 
-    pub(super) fn place(&mut self, rect: RECT, ratio: f32, chrome: &Chrome, shade: Option<Shape>) {
+    pub(super) fn place(&mut self, rect: RECT, ratio: f32, chrome: &Chrome) {
+        let shape = Shape::new(rect, chrome.corners, ratio);
+        self.stand(shape, ratio, chrome);
+        self.reveal();
+        let look = Look { layers: chrome.shadow.clone(), radii: shape.radii.map(|radius| radius as f32) };
+        if let Some(shadow) = self.shadow.as_mut() {
+            shadow.place(self.hwnd, rect, ratio, &look);
+            shadow.show(self.hwnd);
+        }
+    }
+
+    pub(super) fn prepare_shadow(&mut self, union: Union, ratio: f32) {
+        if let Some(shadow) = self.shadow.as_mut() {
+            shadow.prepare_union(ratio, union);
+        }
+    }
+
+    pub(super) fn show_shadow(&mut self) {
+        if let Some(shadow) = self.shadow.as_mut() {
+            shadow.show_union(self.hwnd);
+        }
+    }
+
+    pub(super) fn drop_shadow(&self) {
+        if let Some(shadow) = self.shadow.as_ref() {
+            shadow.hide();
+        }
+    }
+
+    pub(super) fn reveal(&self) {
+        cloak(self.hwnd, false);
+    }
+
+    pub(super) fn reshape(&mut self, Shape { rect, radii }: Shape, frost: f32) {
+        let region = Shape { rect: local(rect), radii };
+        self.set_region(region);
+        paint_now(self.hwnd);
+        self.sync_backdrop(frost, rect, region);
+    }
+
+    pub(super) fn stand(&mut self, Shape { rect, radii }: Shape, ratio: f32, chrome: &Chrome) {
         let hwnd = self.hwnd;
-        let bounds = RECT { left: 0, top: 0, right: rect.right - rect.left, bottom: rect.bottom - rect.top };
-        let region = Shape::new(bounds, chrome.corners, ratio);
+        let bounds = local(rect);
+        let region = Shape { rect: bounds, radii };
         let hidden = !self.visible();
         if hidden {
             cloak(hwnd, true);
@@ -94,15 +134,6 @@ impl Floating {
         }
         paint_now(hwnd);
         self.sync_backdrop(chrome.frost() * ratio, rect, region);
-        if hidden {
-            cloak(hwnd, false);
-        }
-        let shade = shade.unwrap_or(Shape { rect, radii: region.radii });
-        let look = Look { layers: chrome.shadow.clone(), radii: shade.radii.map(|radius| radius as f32) };
-        if let Some(shadow) = self.shadow.as_mut() {
-            shadow.place(hwnd, shade.rect, ratio, &look);
-            shadow.show(hwnd);
-        }
     }
 
     pub(super) fn hide(&self) {
@@ -139,6 +170,10 @@ impl Floating {
             backdrop.place(self.hwnd, rect, region, blur, 1.0);
         }
     }
+}
+
+fn local(rect: RECT) -> RECT {
+    RECT { left: 0, top: 0, right: rect.right - rect.left, bottom: rect.bottom - rect.top }
 }
 
 unsafe extern "system" fn floating(

@@ -13,6 +13,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, img, prelude::*,
 };
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 const PERCENT: usize = 100;
 
@@ -37,6 +38,13 @@ impl Listing {
             Listed::Contents => Self::Contents(total),
             Listed::ContentOff => Self::ContentOff,
             Listed::ContentShort => Self::ContentShort,
+        }
+    }
+
+    pub(crate) fn total(self) -> usize {
+        match self {
+            Self::Found(total) | Self::AtLeast(total) | Self::Contents(total) => total,
+            Self::Recent | Self::Folders | Self::Searching | Self::ContentOff | Self::ContentShort | Self::Actions => 0,
         }
     }
 
@@ -476,10 +484,6 @@ impl ResultList {
         self.picked.contains(&position)
     }
 
-    pub(crate) fn picked_count(&self) -> usize {
-        self.picked.len()
-    }
-
     fn picked_hits(&self) -> impl Iterator<Item = &Hit> {
         self.picked.iter().filter_map(|&position| self.hit(position))
     }
@@ -577,8 +581,25 @@ impl ResultList {
     }
 
     pub(crate) fn request_icons(&self, side: f32, cx: &mut App) {
+        self.request_icons_in(0..self.hits.len(), side, cx);
+    }
+
+    pub(crate) fn request_icons_in(&self, rows: Range<usize>, side: f32, cx: &mut App) {
         let pixels = self.pixels(side);
-        icons::request(self.hits.iter().map(|hit| icon_key(hit, pixels)).collect(), cx);
+        let hits = self.hits.get(rows).unwrap_or_default();
+        icons::request(hits.iter().map(|hit| icon_key(hit, pixels)).collect(), cx);
+    }
+
+    pub(crate) fn shown_rows(&self) -> Range<usize> {
+        let scroll = self.scroll.0.borrow();
+        let Some(size) = scroll.last_item_size else { return 0..0 };
+        let row = f32::from(size.contents.height) / self.len().max(1) as f32;
+        if row <= 0.0 {
+            return 0..0;
+        }
+        let first = (f32::from(-scroll.base_handle.offset().y) / row).max(0.0) as usize;
+        let first = first.min(self.len());
+        first..(first + (f32::from(size.item.height) / row).ceil() as usize).min(self.len())
     }
 
     pub(crate) fn icon(&self, hit: &Hit, side: f32, theme: &Theme, cx: &App) -> AnyElement {

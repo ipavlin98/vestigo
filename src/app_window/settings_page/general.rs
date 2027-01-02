@@ -1,4 +1,4 @@
-use super::super::search_page::RESULT_LIMIT;
+use super::super::search_page::PAGE;
 use super::super::{Machine, set_autostart};
 use super::SettingsPage;
 use super::form::Field;
@@ -95,7 +95,7 @@ impl SettingsPage {
                         SPEED_QUERIES.iter().filter_map(|text| Query::parse(text, &grammar)).collect();
                     let started = std::time::Instant::now();
                     for query in &queries {
-                        index.search(query, &Default::default(), &Focus::Programs, RESULT_LIMIT);
+                        index.search(query, &Default::default(), &Focus::Programs, PAGE);
                     }
                     started.elapsed() / queries.len().max(1) as u32
                 })
@@ -183,7 +183,7 @@ impl SettingsPage {
             if editor.resetting() {
                 button("theme-restore", strings.reset_confirm, true, theme, restore).into_any_element()
             } else {
-                reset_button("theme-restore", theme).on_click(restore).into_any_element()
+                reset_button("theme-restore", theme).relative().right_0().mr_0().on_click(restore).into_any_element()
             }
         });
         let themes = cluster([delete, reset, Some(themes.into_any_element())]);

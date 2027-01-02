@@ -8,7 +8,7 @@ pub(super) use view::ICON;
 
 use super::menus::Menus;
 use super::settings_page::{Menu, Renumber};
-use crate::index::{Counts, Facets, Focus, Hit, Index, Results, Token};
+use crate::index::{Counts, Facets, Focus, Hit, Index, Page, Results, Sort, Token};
 use crate::input::{Changed, TextInput};
 use crate::platform;
 use crate::search::{Filter, Period, Query, Rule};
@@ -23,10 +23,11 @@ use gpui::{
     Point, Subscription, Task, Window,
 };
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::sync::Arc;
-use table::{Column, DetailMap, Sort, arrange};
+use table::{Column, Reach, fill_details};
 
-pub(super) const RESULT_LIMIT: usize = 400;
+pub(super) use table::PAGE;
 
 pub(super) struct Presented;
 
@@ -37,7 +38,7 @@ pub(super) struct SearchPage {
     counts: Option<Counts>,
     preview: Preview,
     results: ResultList,
-    details: DetailMap,
+    reach: Reach,
     sort: Option<Sort>,
     resizing: Option<resize::ColumnResize>,
     dividers_shown: bool,
@@ -72,7 +73,7 @@ impl SearchPage {
             counts: None,
             preview: Preview::default(),
             results: ResultList::new(ratio),
-            details: DetailMap::default(),
+            reach: Reach::default(),
             sort: None,
             resizing: None,
             dividers_shown: false,
@@ -161,16 +162,18 @@ impl SearchPage {
     }
 
     fn sort_by(&mut self, column: Column, cx: &mut Context<Self>) {
+        let key = column.key();
         self.sort = match self.sort {
-            Some(sort) if sort.column == column && !sort.descending => Some(Sort { column, descending: true }),
-            Some(sort) if sort.column == column => None,
-            Some(_) | None => Some(Sort { column, descending: false }),
+            Some(sort) if sort.key == key && !sort.descending => Some(Sort { key, descending: true }),
+            Some(sort) if sort.key == key => None,
+            Some(_) | None => Some(Sort { key, descending: false }),
         };
         self.query_changed(cx);
     }
 
     pub(super) fn query_changed(&mut self, cx: &mut Context<Self>) {
         self.arrival = Arrival::Fresh;
+        self.reach = Reach::default();
         self.rerun(cx);
     }
 
@@ -181,16 +184,22 @@ impl SearchPage {
         let scope = (facets.chosen != 0 || facets.date.is_some()).then_some(scope);
         let Some(mut query) = Query::parse_with(&text, &ui::grammar(cx), scope) else {
             let sources = Sources::of(cx);
+            let index = self.index.clone();
             self.search = Some(cx.spawn(async move |this, cx| {
-                let (hits, details) = cx
+                let hits = cx
                     .background_spawn(async move {
-                        let hits = sources.map(|sources| sources.collect(RESULT_LIMIT)).unwrap_or_default();
-                        arrange(hits, sort)
+                        let mut hits = sources.map(|sources| sources.collect(PAGE)).unwrap_or_default();
+                        fill_details(&mut hits);
+                        index.fill_folder_sizes(&mut hits);
+                        match sort {
+                            Some(sort) => sort.hits(hits),
+                            None => hits,
+                        }
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     this.counts = None;
-                    this.present(hits, details, Listing::Recent, cx)
+                    this.present(hits, Listing::Recent, cx)
                 });
             }));
             return;
@@ -201,15 +210,16 @@ impl SearchPage {
         self.results.start_search();
         let index = self.index.clone();
         let boosts = ui::recent_boosts(cx);
+        let page = Page::from_start(self.reach.limit(), sort);
         let work = move |token: Token| async move {
-            let (Results { hits, total, listed }, counts) =
-                index.search_until(&query, &boosts, &Focus::Programs, RESULT_LIMIT, &facets, &token)?;
-            let (hits, details) = arrange(hits, sort);
-            Some((hits, details, Listing::of(listed, total), counts))
+            let (Results { mut hits, total, listed }, counts) =
+                index.search_until(&query, &boosts, &Focus::Programs, page, &facets, &token)?;
+            fill_details(&mut hits);
+            Some((hits, Listing::of(listed, total), counts))
         };
-        let found = |this: &mut Self, (hits, details, listing, counts), cx: &mut Context<Self>| {
+        let found = |this: &mut Self, (hits, listing, counts), cx: &mut Context<Self>| {
             this.counts = Some(counts);
-            this.present(hits, details, listing, cx)
+            this.present(hits, listing, cx)
         };
         self.search = Some(ui::cancellable(cx, work, found));
     }
@@ -238,10 +248,10 @@ impl SearchPage {
         (facets, scope)
     }
 
-    fn present(&mut self, hits: Vec<Hit>, details: DetailMap, listing: Listing, cx: &mut Context<Self>) {
+    fn present(&mut self, hits: Vec<Hit>, listing: Listing, cx: &mut Context<Self>) {
         self.results.land(self.arrival, Vec::new(), hits, Vec::new(), listing);
         self.arrival = Arrival::Rerun;
-        self.details = details;
+        self.reach.hold(self.results.hits().len());
         self.sync_preview(cx);
         self.request_icons(cx);
         cx.emit(Presented);
@@ -348,7 +358,33 @@ impl SearchPage {
     }
 
     fn request_icons(&mut self, cx: &mut Context<Self>) {
-        self.results.request_icons(ICON, cx);
+        let shown = self.results.shown_rows();
+        self.cover_icons(&shown, cx);
+    }
+
+    fn cover_icons(&mut self, shown: &Range<usize>, cx: &mut Context<Self>) {
+        let rows = self.reach.cover(shown, self.results.hits().len());
+        self.results.request_icons_in(rows, ICON, cx);
+    }
+
+    fn outruns(&self, shown: &Range<usize>) -> bool {
+        let loaded = self.results.hits().len();
+        self.reach.needs_icons(shown, loaded) || self.runs_short(shown, loaded)
+    }
+
+    fn runs_short(&self, shown: &Range<usize>, loaded: usize) -> bool {
+        self.arrival == Arrival::Rerun && self.reach.needs_more(shown, loaded, self.results.listing().total())
+    }
+
+    fn catch_up(&mut self, shown: &Range<usize>, cx: &mut Context<Self>) {
+        let loaded = self.results.hits().len();
+        if self.reach.needs_icons(shown, loaded) {
+            self.cover_icons(shown, cx);
+        }
+        if self.runs_short(shown, loaded) {
+            self.reach.extend(loaded);
+            self.rerun(cx);
+        }
     }
 
     pub(super) fn apply_placeholder(&mut self, cx: &mut Context<Self>) {

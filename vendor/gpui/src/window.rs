@@ -4754,6 +4754,31 @@ impl Window {
     }
 
     /// Paint one or more quads into the scene for the next frame at the current stacking context.
+    /// Paint the background of a quad exactly where it is, without rounding its edges to device pixels:
+    /// a partly covered pixel gets a share of the color, so slow motion doesn't step from pixel to pixel.
+    /// Borders are ignored.
+    pub fn paint_smooth_quad(&mut self, quad: PaintQuad) {
+        self.invalidator.debug_assert_paint();
+
+        let scale_factor = self.scale_factor();
+        let bounds = quad.bounds.scale(scale_factor);
+        let opacity = self.element_opacity();
+        self.next_frame.scene.insert_primitive(Quad {
+            order: 0,
+            bounds,
+            content_mask: self.snapped_content_mask(),
+            background: quad.background.opacity(opacity),
+            border_color: transparent_black(),
+            corner_radii: quad
+                .corner_radii
+                .scale(scale_factor)
+                .clamp_radii_for_quad_size(bounds.size),
+            border_widths: Edges::default(),
+            border_style: quad.border_style,
+            smooth: 1,
+        });
+    }
+
     /// Quads are colored rectangular regions with an optional background, border, and corner radius.
     /// see [`fill`], [`outline`], and [`quad`] to construct this type.
     ///
@@ -4777,6 +4802,7 @@ impl Window {
             corner_radii: quad.corner_radii.scale(self.scale_factor()),
             border_widths: snapped_border_widths,
             border_style: quad.border_style,
+            smooth: 0,
         };
 
         if !quad.background.is_transparent() {
@@ -4965,7 +4991,7 @@ impl Window {
             } else {
                 self.next_frame.scene.insert_primitive(MonochromeSprite {
                     order: 0,
-                    pad: 0,
+                    plain: 0,
                     bounds,
                     content_mask,
                     color: color.opacity(element_opacity),
@@ -5112,7 +5138,7 @@ impl Window {
 
         self.next_frame.scene.insert_primitive(MonochromeSprite {
             order: 0,
-            pad: 0,
+            plain: 1,
             bounds: final_bounds,
             content_mask,
             color: color.opacity(element_opacity),

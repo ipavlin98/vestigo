@@ -108,6 +108,7 @@ fn run() {
             .extracting(cache.join(CONTENT_DIR), extractor),
     );
     index.rank(app::ranking(&settings));
+    index.measure_folders(settings.index.folder_sizes);
     index.rewalk_every(settings.index.rewalk.every());
     index.start(app::drives(&settings), settings.index.folders.clone(), |update| {
         platform::send(match update {

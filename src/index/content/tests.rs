@@ -4,7 +4,7 @@ use super::store::{BLOCK_TEXT, OVERLAP, spans};
 use super::worker::{Extractor, Job, Step, write_frame};
 use super::*;
 use crate::index::volume::{Builder, Change, Meta, ROOT, Volume};
-use crate::index::{Boosts, Counts, Facets, Focus, Results, Token};
+use crate::index::{Boosts, Counts, Facets, Focus, Page, Results, Token};
 use crate::search::{Clock, Grammar, Listed, Query};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -618,7 +618,7 @@ fn a_query_without_a_library_is_empty_while_the_index_opens() {
             &parse("full:договор"),
             &Boosts::default(),
             &Focus::Anything,
-            10,
+            Page::from_start(10, None),
             &Facets::default(),
             &Token::default(),
         )

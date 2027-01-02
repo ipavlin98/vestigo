@@ -1,6 +1,10 @@
-use super::{Look, draw, margin};
+use super::union::draw_union;
+use super::{Look, Piece, Union, draw, margin};
+use crate::platform::window::Shape;
+use crate::platform::window::menu::Notch;
 use crate::theme::ShadowLayer;
 use gpui::{Hsla, Rgba};
+use windows::Win32::Foundation::{POINT, RECT};
 
 const WIDTH: usize = 400;
 const HEIGHT: usize = 300;
@@ -99,4 +103,40 @@ fn shadow_color_is_premultiplied() {
     assert!(red.abs_diff(alpha) <= 1);
     assert_eq!(green, 0);
     assert!(alpha < 128);
+}
+
+fn union(layers: Vec<ShadowLayer>, rects: [(RECT, [i32; 4]); 2], notches: Vec<Notch>) -> (Vec<u32>, usize) {
+    let inset = margin(&layers, 1.0);
+    let pieces = rects.map(|(rect, radii)| Piece { shape: Shape { rect, radii }, casts: true }).into();
+    let mut target = vec![0; WIDTH * HEIGHT];
+    let union = Union { layers, pieces, notches, ink: Hsla::from(BLACK) };
+    draw_union(&mut target, WIDTH, WIDTH, HEIGHT, inset as f32, 1.0, &union);
+    (target, inset as usize)
+}
+
+#[test]
+fn two_menus_side_by_side_cast_the_shadow_of_one() {
+    let (whole, inset) = shadow(soft(), [8.0; 4]);
+    let (right, bottom) = ((WIDTH - 2 * inset) as i32, (HEIGHT - 2 * inset) as i32);
+    let left = (RECT { left: 0, top: 0, right: 120, bottom }, [8, 0, 0, 8]);
+    let (joined, _) = union(soft(), [left, (RECT { left: 120, top: 0, right, bottom }, [0, 8, 8, 0])], Vec::new());
+    for (at, (joined, whole)) in joined.iter().zip(&whole).enumerate() {
+        let apart = (joined >> 24).abs_diff(whole >> 24);
+        assert!(apart <= 1, "at {} {}: {apart}", at % WIDTH, at / WIDTH);
+    }
+}
+
+#[test]
+fn an_inner_corner_is_filled_along_a_curve() {
+    let rects = [
+        (RECT { left: 0, top: 0, right: 100, bottom: 100 }, [0; 4]),
+        (RECT { left: 100, top: 40, right: 200, bottom: 100 }, [0; 4]),
+    ];
+    let notch = Notch { corner: POINT { x: 100, y: 40 }, toward: [1, -1], radius: 8 };
+    let (pixels, inset) = union(Vec::new(), rects, vec![notch]);
+    let at = |x: usize, y: usize| alpha(&pixels, inset + x, inset + y);
+    assert_eq!(at(100, 39), 255, "the corner itself");
+    assert_eq!(at(107, 32), 0, "the far side of the curve");
+    assert_eq!(at(100, 31), 0, "above it");
+    assert_eq!(at(108, 39), 0, "beside it");
 }

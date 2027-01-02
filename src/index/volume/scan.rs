@@ -3,6 +3,7 @@ use crate::index::Token;
 use crate::index::facets::{Counts, Sorter};
 use crate::search::{self, Name, Query, Tolerance, Words};
 use rayon::prelude::*;
+use std::cmp::Ordering;
 
 struct Scopes<'a> {
     within: Vec<u32>,
@@ -64,6 +65,11 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    pub(crate) fn ranked(mut self) -> Vec<(i32, u32)> {
+        self.best.par_sort_unstable_by(by_score);
+        self.best
+    }
+
     fn keep(&mut self, scored: (i32, u32), limit: usize) {
         self.total += 1;
         self.best.push(scored);
@@ -73,9 +79,13 @@ impl Found {
     }
 }
 
+fn by_score(a: &(i32, u32), b: &(i32, u32)) -> Ordering {
+    b.0.cmp(&a.0).then(a.1.cmp(&b.1))
+}
+
 fn trim(best: &mut Vec<(i32, u32)>, limit: usize) {
     if best.len() > limit {
-        best.select_nth_unstable_by(limit, |a, b| b.0.cmp(&a.0));
+        best.select_nth_unstable_by(limit, by_score);
         best.truncate(limit);
     }
 }

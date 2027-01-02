@@ -1,3 +1,4 @@
+use super::super::motion::{Halo, tinted};
 use super::super::tokens::*;
 use super::slider::scrubbed;
 use super::{OVERLAY_ID, frame, glyph, hairline, snapped};
@@ -6,7 +7,7 @@ use crate::theme::{Swatch, Theme, contrast, device_pixels, pixels, rem, snap};
 use gpui::{
     Anchor, AnchoredPositionMode, App, BorderStyle, Bounds, Div, ElementId, Hsla, MouseDownEvent, Pixels, Point, Rgba,
     Stateful, Window, anchored, canvas, deferred, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px,
-    quad, size,
+    quad, size, svg,
 };
 use std::rc::Rc;
 
@@ -26,6 +27,9 @@ const SECTORS_EPSILON: f32 = 1e-6;
 const RIGHT: f32 = 90.0;
 const PRESET: f32 = 24.0;
 const DOWN: f32 = 180.0;
+const HALO_SHARE: f32 = 0.3;
+const RIM_SHARE: f32 = 0.25;
+const RIM_SPEED: f32 = 40.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Hsv {
@@ -74,8 +78,9 @@ impl Hsv {
     }
 }
 
-pub(super) fn chip(color: Hsla, theme: &Theme) -> Div {
-    div().relative().flex_none().size(rem(KEY_GLYPH)).child(sample(theme.radius.small, color, theme.picker.frame))
+pub(super) fn chip(color: Hsla, under: Hsla, theme: &Theme) -> Div {
+    let rim = rim(color, under, theme.picker);
+    div().relative().flex_none().size(rem(KEY_GLYPH)).child(sample(theme.radius.small, color, rim))
 }
 
 pub(crate) fn sample(radius: f32, color: Hsla, edge: Hsla) -> impl IntoElement {
@@ -92,23 +97,50 @@ pub(crate) fn sample(radius: f32, color: Hsla, edge: Hsla) -> impl IntoElement {
     .size_full()
 }
 
-pub(crate) fn swatch(id: impl Into<ElementId>, color: Hsla, open: bool, theme: &Theme) -> Stateful<Div> {
-    let colors = theme.picker;
-    let radius = theme.radius.large;
-    div()
-        .id(id)
-        .group(SWATCH_GROUP)
-        .relative()
-        .flex_none()
-        .size(rem(CONTROL))
-        .cursor_pointer()
-        .block_mouse_except_scroll()
-        .children(layers(radius, color, if open { colors.hover } else { colors.frame }, colors.hover))
+fn circle(color: Hsla, rim: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let bounds = snapped(bounds, window);
+            let rim = color.blend(tinted("rim", rim, RIM_SPEED, window, cx));
+            let round = bounds.size.width.min(bounds.size.height) / 2.;
+            window.paint_quad(quad(bounds, round, color, hairline(window), rim, BorderStyle::Solid));
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
-pub(crate) fn preset(id: impl Into<ElementId>, fill: Option<Hsla>, chosen: bool, theme: &Theme) -> Stateful<Div> {
+fn mark_on(color: Hsla, colors: Swatch) -> Hsla {
+    if contrast(color, colors.knob) >= contrast(color, colors.ring) { colors.knob } else { colors.ring }
+}
+
+fn melts(color: Hsla, under: Hsla) -> bool {
+    u32::from(color.to_rgb()) == u32::from(under.to_rgb())
+}
+
+fn rim(color: Hsla, under: Hsla, colors: Swatch) -> Hsla {
+    let seen = under.blend(color);
+    let mark = mark_on(seen, colors);
+    if melts(seen, under) { seen.blend(mark.opacity(RIM_SHARE)) } else { color }
+}
+
+pub(crate) fn swatch(id: impl Into<ElementId>, color: Hsla, theme: &Theme) -> Stateful<Div> {
+    div().id(id).relative().flex_none().size(rem(CONTROL)).cursor_pointer().block_mouse_except_scroll().child(sample(
+        theme.radius.large,
+        color,
+        rim(color, theme.app.background, theme.picker),
+    ))
+}
+
+pub(crate) fn preset(
+    id: impl Into<ElementId>,
+    fill: Option<Hsla>,
+    chosen: Option<&Halo>,
+    theme: &Theme,
+) -> Stateful<Div> {
     let colors = theme.picker;
-    let sample = div()
+    let face = div()
         .id(id)
         .group(SWATCH_GROUP)
         .relative()
@@ -119,23 +151,26 @@ pub(crate) fn preset(id: impl Into<ElementId>, fill: Option<Hsla>, chosen: bool,
         .justify_center()
         .cursor_pointer()
         .block_mouse_except_scroll()
-        .children(layers(PRESET / 2.0, fill.unwrap_or(colors.frame.opacity(0.)), colors.frame, colors.hover));
+        .children(chosen.map(|halo| halo.spot(PRESET / 2.0, theme.toggle.on.opacity(HALO_SHARE))));
     match fill {
         Some(color) => {
-            let mark =
-                if contrast(color, colors.knob) >= contrast(color, colors.ring) { colors.knob } else { colors.ring };
-            sample.children(chosen.then(|| glyph(assets::CHECK, KEY_GLYPH, mark)))
+            let mark = mark_on(color, colors);
+            let hidden = chosen.is_none() && melts(color, theme.app.background);
+            let rim = mark.opacity(if hidden { RIM_SHARE } else { 0. });
+            face.child(circle(color, rim)).children(chosen.map(|_| glyph(assets::CHECK, KEY_GLYPH, mark)))
         }
-        None => sample.child(glyph(assets::PIPETTE, KEY_GLYPH, theme.icon_button.glyph)),
+        None => {
+            let lit = theme.icon_button.hover_glyph;
+            face.child(
+                svg()
+                    .path(assets::PIPETTE)
+                    .size(rem(GLYPH))
+                    .flex_none()
+                    .text_color(colors.hover)
+                    .group_hover(SWATCH_GROUP, move |style| style.text_color(lit)),
+            )
+        }
     }
-}
-
-fn layers(radius: f32, fill: Hsla, rest: Hsla, hover: Hsla) -> [Div; 2] {
-    let layer = || div().absolute().top_0().left_0().size_full();
-    [
-        layer().group_hover(SWATCH_GROUP, |style| style.opacity(0.)).child(sample(radius, fill, rest)),
-        layer().opacity(0.).group_hover(SWATCH_GROUP, |style| style.opacity(1.)).child(sample(radius, fill, hover)),
-    ]
 }
 
 pub(crate) struct ColorButton {

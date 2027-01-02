@@ -12,6 +12,7 @@ pub(crate) use slider::{Slider, slider};
 pub(crate) use steps::stepped_label;
 
 use super::flow::Mark;
+use super::motion::{FLIP, stretched, tinted, turned};
 use super::scroll::{glide, open_at};
 use super::tip::{Tip, TipAnchor, ceil_device, with_tip};
 use super::tokens::*;
@@ -19,10 +20,11 @@ use crate::assets;
 use crate::theme::{BASE_REM, Corners, FADE, GRID, Theme, device_pixels, fade, pixels, rem, snap};
 use gpui::{
     Anchor, AnchoredPositionMode, App, BorderStyle, Bounds, ClickEvent, ContentMask, Div, ElementId, Hsla, IntoElement,
-    MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, TextRun, Window, anchored, canvas, deferred, div,
-    fill, font, point, prelude::*, px, quad, size, svg,
+    MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, TextRun, TransformationMatrix, Window, anchored,
+    canvas, deferred, div, fill, font, point, prelude::*, px, quad, radians, relative, size, svg,
 };
 use std::cell::Cell;
+use std::f32::consts::PI;
 use std::rc::Rc;
 
 const ICON_BUTTON_GROUP: &str = "icon-button";
@@ -39,6 +41,7 @@ const CLIP_EPSILON: f32 = 0.5;
 const HAIRLINE_DEVICE: f32 = 1.0;
 const MARKER_DEVICE: f32 = 2.0;
 const DISABLED_OPACITY: f32 = 0.4;
+pub(crate) const RESET_ROOM: f32 = ICON_BUTTON + LABEL_GAP;
 
 /// What lies under a fading text: one color, or a moving selection fill over a base color, where
 /// the fade takes the fill's color exactly over the part the fill covers in this frame.
@@ -208,23 +211,32 @@ pub(crate) fn glyph(path: &'static str, side: f32, color: Hsla) -> impl IntoElem
 }
 
 pub(crate) fn window_shape<E: ParentElement>(element: E, corners: Corners) -> E {
+    window_cut(element, move |window| {
+        let radius = |length: f32| pixels(length, window);
+        gpui::Corners {
+            top_left: radius(corners.top_left),
+            top_right: radius(corners.top_right),
+            bottom_right: radius(corners.bottom_right),
+            bottom_left: radius(corners.bottom_left),
+        }
+    })
+}
+
+pub(crate) fn window_cut<E: ParentElement>(
+    element: E,
+    radii: impl Fn(&Window) -> gpui::Corners<Pixels> + 'static,
+) -> E {
     let cut = canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let radius = |length: f32| pixels(length, window);
-            let radii = gpui::Corners {
-                top_left: radius(corners.top_left),
-                top_right: radius(corners.top_right),
-                bottom_right: radius(corners.bottom_right),
-                bottom_left: radius(corners.bottom_left),
-            };
+            let radii = radii(window);
             window.cut_corners(bounds, radii);
         },
     );
     element.child(cut.absolute().inset_0())
 }
 
-fn snapped(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+pub(super) fn snapped(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     let scale = window.scale_factor();
     Bounds::from_corners(
         point(snap(bounds.left(), scale), snap(bounds.top(), scale)),
@@ -456,7 +468,7 @@ pub(crate) fn icon_toggle(id: impl Into<ElementId>, path: &'static str, on: bool
 }
 
 pub(crate) fn reset_button(id: impl Into<ElementId>, theme: &Theme) -> Stateful<Div> {
-    icon_button(id, assets::RESET, theme).mx_0()
+    icon_button(id, assets::RESET, theme).absolute().right(relative(1.)).ml_0().mr(rem(LABEL_GAP))
 }
 
 pub(crate) fn idle_icon_button(id: impl Into<ElementId>, path: &'static str, theme: &Theme) -> Stateful<Div> {
@@ -477,14 +489,30 @@ pub(crate) fn idle_icon_button(id: impl Into<ElementId>, path: &'static str, the
 pub(crate) fn disclosure(open: bool, theme: &Theme) -> Div {
     let colors = theme.icon_button;
     let margin = (ICON_BUTTON - GLYPH) / 2.0;
-    div().flex_none().size(rem(ICON_BUTTON)).mx(rem(-margin)).flex().items_center().justify_center().child(
-        svg()
-            .path(if open { assets::CHEVRON_UP } else { assets::CHEVRON_DOWN })
-            .size(rem(GLYPH))
-            .flex_none()
-            .text_color(colors.glyph)
-            .group_hover(DISCLOSURE_GROUP, |style| style.text_color(colors.hover_glyph)),
-    )
+    let arrow = chevron(open, GLYPH)
+        .text_color(colors.glyph)
+        .group_hover(DISCLOSURE_GROUP, |style| style.text_color(colors.hover_glyph));
+    div().flex_none().size(rem(ICON_BUTTON)).mx(rem(-margin)).flex().items_center().justify_center().child(arrow)
+}
+
+fn chevron(open: bool, side: f32) -> Div {
+    let arrow = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let level = turned("turn", open, window, cx);
+            let scale = window.scale_factor();
+            let center = snapped(bounds, window).center();
+            let turn = TransformationMatrix::unit()
+                .translate(center.scale(scale))
+                .rotate(radians(PI * level))
+                .translate(center.scale(-scale));
+            let color = window.text_style().color;
+            if let Err(error) = window.paint_svg(bounds, assets::CHEVRON_DOWN.into(), None, turn, color, cx) {
+                log::warn!("Couldn't draw an arrow: {error:#}");
+            }
+        },
+    );
+    div().flex_none().size(rem(side)).child(arrow.size_full())
 }
 
 pub(crate) fn button(
@@ -525,20 +553,41 @@ pub(crate) fn disabled_toggle(id: impl Into<ElementId>, theme: &Theme) -> Statef
 }
 
 fn switch(id: impl Into<ElementId>, on: bool, track: Hsla, knob: Hsla, theme: &Theme) -> Stateful<Div> {
-    let inset = (TRACK_HEIGHT - KNOB) / 2.0;
     let radius = theme.radius.toggle;
     div()
         .id(id)
+        .relative()
         .flex_none()
         .w(rem(TRACK_WIDTH))
         .h(rem(TRACK_HEIGHT))
-        .p(rem(inset))
-        .flex()
-        .when(on, |track| track.justify_end())
-        .rounded(rem(radius))
         .block_mouse_except_scroll()
-        .bg(track)
-        .child(div().size(rem(KNOB)).rounded(rem((radius - inset).max(0.0))).bg(knob))
+        .child(switch_face(on, track, knob, radius))
+}
+
+fn switch_face(on: bool, track: Hsla, knob: Hsla, radius: f32) -> impl IntoElement {
+    let inset = (TRACK_HEIGHT - KNOB) / 2.0;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let bounds = snapped(bounds, window);
+            let gap = pixels(inset, window);
+            let side = bounds.size.height - gap * 2.;
+            let start = if on { bounds.size.width - gap - side } else { gap };
+            let span = (f32::from(start), f32::from(start + side));
+            let (left, right) = stretched("knob", span, FLIP, window, cx);
+            let track = tinted("track", track, FLIP.tint, window, cx);
+            let shape = Bounds::from_corners(
+                point(bounds.left() + px(left), bounds.top() + gap),
+                point(bounds.left() + px(right.max(left)), bounds.bottom() - gap),
+            );
+            let rounded = |radius: f32| pixels(radius, window);
+            let (outer, inner) = (rounded(radius), rounded((radius - inset).max(0.0)));
+            window.paint_quad(fill(bounds, track).corner_radii(outer));
+            window.paint_smooth_quad(fill(shape, knob).corner_radii(inner));
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 pub(crate) struct Choice<T> {
@@ -643,13 +692,13 @@ fn trigger(
         .when(open, |trigger| trigger.bg(colors.hover))
         .hover(|style| style.bg(colors.hover))
         .child(anchor.track())
-        .children(swatch.map(|color| chip(color, theme)))
+        .children(swatch.map(|color| chip(color, if open { colors.hover } else { under }, theme)))
         .child(
             fading("label", label.clone(), Tip::new(label).along(anchor), DETAIL_LINE, edge, Rc::new(Cell::new(None)))
                 .flex_1()
                 .min_w_0(),
         )
-        .child(glyph(assets::CHEVRON_DOWN, KEY_GLYPH, colors.glyph))
+        .child(chevron(open, KEY_GLYPH).text_color(colors.glyph))
         .child(frame(radius, colors.frame))
 }
 
@@ -695,7 +744,9 @@ fn menu<T: Clone + PartialEq + 'static>(
             .child(anchor.track())
             .children(
                 swatch
-                    .map(|color| chip(color, theme).into_any_element())
+                    .map(|color| {
+                        chip(color, if chosen { colors.chosen } else { colors.menu }, theme).into_any_element()
+                    })
                     .or_else(|| chips.then(|| div().flex_none().size(rem(KEY_GLYPH)).into_any_element())),
             )
             .child(

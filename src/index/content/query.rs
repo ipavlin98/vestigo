@@ -2,7 +2,9 @@ use super::docs::Doc;
 use super::library::Library;
 use super::store::{OVERLAP, Scratch, with_scratch};
 use crate::index::facets::Sorter;
-use crate::index::{Boosts, Counts, Facets, Hit, Index, Ranking, Results, Snippet, Token, contains, context_score};
+use crate::index::{
+    Boosts, Counts, Facets, Hit, Index, Page, Ranking, Results, Snippet, Token, contains, context_score,
+};
 use crate::search::fold;
 use crate::search::{ContentQuery, Listed, Name, Query, Tolerance, merged};
 use anyhow::Result;
@@ -312,7 +314,7 @@ impl Index {
         query: &Query,
         content: &ContentQuery,
         boosts: &Boosts,
-        limit: usize,
+        page: Page,
         facets: &Facets,
         token: &Token,
     ) -> Option<(Results, Counts)> {
@@ -343,7 +345,12 @@ impl Index {
             ranking: &ranking,
             now: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as u32),
         };
-        let ranked = sieve.ranked(library, &docs);
+        let Page { limit, sort, .. } = page;
+        let mut ranked = sieve.ranked(library, &docs);
+        if let Some(sort) = sort {
+            let facts = |doc: &Doc| (fold::lowered(&doc.path), doc.size, doc.modified);
+            ranked = sort.files(ranked, |doc| library.docs.get(doc).map(facts).unwrap_or_default());
+        }
         let sorter = facets.sorter();
         let sifting = Sifting { limit, budget: COUNT_BUDGET, sorter: sorter.as_ref(), token };
         let verified = sift(&probe, &ranked, &sifting, &mut counts, started)?;

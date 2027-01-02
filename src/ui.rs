@@ -1,6 +1,7 @@
 mod browse;
 mod flow;
 mod icons;
+mod motion;
 pub(crate) use icons::{Icons, picture, readable};
 mod menu;
 pub(crate) use menu::{
@@ -21,12 +22,13 @@ mod widgets;
 
 pub(crate) use browse::{Browse, Browser, cancellable};
 pub(crate) use flow::{Look, Mark};
+pub(crate) use motion::Halo;
 pub(crate) use preview::{PREVIEW_WIDTH, Preview, Surface};
 pub(crate) use recent::{freshen_recency, recent_boosts, refresh_recency};
 pub(crate) use results::{Arrival, Entry, Extra, Listing, Motion, ResultList, Shown, Tool, action_hints, result_hints};
 pub(crate) use scroll::{edge_scroll, glide, glide_rows, scroll_to_child, scroll_to_span};
 pub(crate) use suggest::{DialogSources, Sources};
-pub(crate) use tip::{Tip, TipAnchor, hide_tips_on_keys, icon_tip};
+pub(crate) use tip::{Tip, TipAnchor, hide_tips_on_keys, icon_tip, whole_tip};
 pub(crate) use tokens::*;
 pub(crate) use tools::{
     Subject, action_label, action_paths, action_rows, command_label, extras, perform_action, perform_command,

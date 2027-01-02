@@ -38,7 +38,7 @@ pub(super) fn follow() {
     let scale = scale(monitor);
     let ratio = scale * zoom_at(layout.zoom, scale);
     let rect = beside(panel, work_area(monitor), [layout.width, layout.height, layout.gap].map(|v| physical(v, ratio)));
-    with_card(|card| card.place(rect, ratio, &layout.chrome, None));
+    with_card(|card| card.place(rect, ratio, &layout.chrome));
 }
 
 fn beside(panel: RECT, work: RECT, [width, height, gap]: [i32; 3]) -> RECT {

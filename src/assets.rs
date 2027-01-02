@@ -11,7 +11,6 @@ pub(crate) const RESTORE: &str = "icons/restore.svg";
 pub(crate) const ARROW_UP: &str = "icons/arrow-up.svg";
 pub(crate) const ARROW_DOWN: &str = "icons/arrow-down.svg";
 pub(crate) const CHEVRON_DOWN: &str = "icons/chevron-down.svg";
-pub(crate) const CHEVRON_UP: &str = "icons/chevron-up.svg";
 pub(crate) const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
 pub(crate) const CHECK: &str = "icons/check.svg";
 pub(crate) const GLOBE: &str = "icons/globe.svg";
@@ -42,7 +41,7 @@ pub(crate) const EYE: &str = "icons/eye.svg";
 
 const HEADER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" shape-rendering="crispEdges">"#;
 
-const ICONS: [(&str, &str); 38] = [
+const ICONS: [(&str, &str); 37] = [
     (SEARCH, r#"<circle cx="10" cy="10" r="8.2"/><path d="m16 16 6.2 6.2"/>"#),
     (
         GRIP,
@@ -67,7 +66,6 @@ const ICONS: [(&str, &str); 38] = [
     (ARROW_UP, r#"<path d="M12 19V5M6 11l6-6 6 6"/>"#),
     (ARROW_DOWN, r#"<path d="M12 5v14M6 13l6 6 6-6"/>"#),
     (CHEVRON_DOWN, r#"<path d="m6 9 6 6 6-6"/>"#),
-    (CHEVRON_UP, r#"<path d="m6 15 6-6 6 6"/>"#),
     (CHEVRON_RIGHT, r#"<path d="m9 6 6 6-6 6"/>"#),
     (CHECK, r#"<path d="M5 12.5l4.5 4.5L19 7.5"/>"#),
     (

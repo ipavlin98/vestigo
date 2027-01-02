@@ -239,6 +239,7 @@ pub(crate) struct Changes {
     pub(crate) indexed: bool,
     pub(crate) rewalk: bool,
     pub(crate) full_text: bool,
+    pub(crate) folder_sizes: bool,
     pub(crate) ranking: bool,
     pub(crate) filters: bool,
     pub(crate) api: bool,
@@ -258,6 +259,7 @@ impl Settings {
             indexed: (&index.skipped_drives, &index.folders) != (&was.skipped_drives, &was.folders),
             rewalk: index.rewalk != was.rewalk,
             full_text: index.full_text != was.full_text,
+            folder_sizes: index.folder_sizes != was.folder_sizes,
             ranking: (&index.excluded, &index.high, &index.low, index.hidden_low, index.windows_usage)
                 != (&was.excluded, &was.high, &was.low, was.hidden_low, was.windows_usage),
             filters: self.filters != before.filters,
